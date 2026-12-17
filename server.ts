@@ -571,6 +571,17 @@ app.post('/api/auth/stop-impersonation', requireAuth, (req: AuthedRequest, res: 
   });
 });
 
+app.get('/api/auth/session', requireAuth, (req: AuthedRequest, res: Response) => {
+  const header = req.headers.authorization || '';
+  const match = /^Bearer\s+(.+)$/i.exec(header);
+  res.json({
+    token: match ? match[1].trim() : '',
+    user: sanitizeUser(req.authUser!),
+    tenant: req.authTenant!,
+    impersonatedBy: req.impersonatedByUser ? sanitizeUser(req.impersonatedByUser) : null,
+  });
+});
+
 app.post('/api/auth/register-business', (req: Request, res: Response) => {
   const {
     name,

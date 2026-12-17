@@ -113,12 +113,54 @@ export const PLATFORM_TENANT: Tenant = {
   ownerEmail: 'superadmin@safariledger.io',
 };
 
-// Session secret stays purely in process memory / env var and never hits disk or client bundles.
-const EPHEMERAL_SECRET = crypto.randomBytes(32).toString('hex');
+const SESSION_SECRET_PATH = path.join(DATA_DIR, '.session-secret');
+let cachedSessionSecret: string | null = null;
 
 function getSessionSecret(): string {
   const envSecret = process.env.SESSION_SECRET?.trim();
-  return envSecret && envSecret.length >= 16 ? envSecret : EPHEMERAL_SECRET;
+  if (envSecret && envSecret.length >= 16) return envSecret;
+  if (cachedSessionSecret) return cachedSessionSecret;
+
+  if (IS_SERVERLESS_RUNTIME) {
+    const deployScope = [
+      process.env.SITE_ID,
+      process.env.NETLIFY_SITE_ID,
+      process.env.DEPLOY_ID,
+      process.env.AWS_LAMBDA_FUNCTION_NAME,
+      process.env.URL,
+      process.env.DEPLOY_PRIME_URL,
+      process.env.COMMIT_REF,
+    ]
+      .filter(Boolean)
+      .join('|');
+    if (deployScope) {
+      cachedSessionSecret = crypto
+        .createHmac('sha256', 'safariledger-serverless-session')
+        .update(deployScope)
+        .digest('hex');
+      return cachedSessionSecret;
+    }
+  }
+
+  try {
+    if (fs.existsSync(SESSION_SECRET_PATH)) {
+      const existing = fs.readFileSync(SESSION_SECRET_PATH, 'utf8').trim();
+      if (existing.length >= 32) {
+        cachedSessionSecret = existing;
+        return cachedSessionSecret;
+      }
+    }
+    const generated = crypto.randomBytes(32).toString('hex');
+    if (!fs.existsSync(DATA_DIR)) {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+    }
+    fs.writeFileSync(SESSION_SECRET_PATH, generated, { encoding: 'utf8', mode: 0o600 });
+    cachedSessionSecret = generated;
+    return cachedSessionSecret;
+  } catch {
+    cachedSessionSecret = crypto.randomBytes(32).toString('hex');
+    return cachedSessionSecret;
+  }
 }
 
 export function hashPassword(password: string): string {

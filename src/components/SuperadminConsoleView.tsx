@@ -537,23 +537,30 @@ export const SuperadminConsoleView: React.FC<SuperadminConsoleViewProps> = ({
     ...chartData.map((d) => d[chartCurrency] || 0)
   );
 
+  const isSidebarCollapsed = sidebarCollapsed && !mobileMenuOpen;
+
   return (
     <div className="min-h-screen bg-stone-50 flex">
       {mobileMenuOpen && (
-        <div
+        <button
+          type="button"
+          aria-label="Close navigation menu"
           className="md:hidden fixed inset-0 bg-slate-900/40 z-30"
-          onClick={() => setMobileMenuOpen(false)}
+          onClick={() => {
+            setMobileMenuOpen(false);
+            setSidebarCollapsed(false);
+          }}
         />
       )}
 
       {/* Superadmin Dedicated Left Sidebar */}
       <aside
         className={`bg-slate-950 text-slate-200 flex flex-col border-r border-slate-900 transition-all shrink-0 ${
-          !mobileMenuOpen && sidebarCollapsed ? 'w-[68px]' : 'w-64'
+          isSidebarCollapsed ? 'w-[68px]' : 'w-64 max-w-[82vw]'
         } ${mobileMenuOpen ? 'fixed inset-y-0 left-0 z-40' : 'hidden md:flex'}`}
       >
         <div className="h-16 px-4 flex items-center justify-between border-b border-slate-800">
-          {!sidebarCollapsed && (
+          {!isSidebarCollapsed && (
             <div className="flex items-center gap-2.5 min-w-0">
               <div className="w-8 h-8 rounded-md bg-emerald-700 flex items-center justify-center shrink-0">
                 <ShieldCheck className="w-4 h-4 text-white" />
@@ -570,18 +577,25 @@ export const SuperadminConsoleView: React.FC<SuperadminConsoleViewProps> = ({
           )}
           <button
             type="button"
-            onClick={() => setSidebarCollapsed((c) => !c)}
+            onClick={() => {
+              if (mobileMenuOpen) {
+                setMobileMenuOpen(false);
+                setSidebarCollapsed(false);
+              } else {
+                setSidebarCollapsed((c) => !c);
+              }
+            }}
             className={`p-1.5 text-slate-400 hover:text-white rounded hover:bg-slate-800 ${
-              sidebarCollapsed ? 'mx-auto' : 'ml-auto'
+              isSidebarCollapsed ? 'mx-auto' : 'ml-auto'
             }`}
-            title={sidebarCollapsed ? 'Expand Sidebar' : 'Collapse Sidebar'}
-            aria-label={sidebarCollapsed ? 'Expand Sidebar' : 'Collapse Sidebar'}
+            title={mobileMenuOpen ? 'Close Menu' : isSidebarCollapsed ? 'Expand Sidebar' : 'Collapse Sidebar'}
+            aria-label={mobileMenuOpen ? 'Close Menu' : isSidebarCollapsed ? 'Expand Sidebar' : 'Collapse Sidebar'}
           >
-            {sidebarCollapsed ? <ChevronRight className="w-4 h-4" /> : <ChevronLeft className="w-4 h-4" />}
+            {isSidebarCollapsed ? <ChevronRight className="w-4 h-4" /> : <ChevronLeft className="w-4 h-4" />}
           </button>
         </div>
 
-        {!sidebarCollapsed && (
+        {!isSidebarCollapsed && (
           <div className="p-3 border-b border-slate-800 space-y-1">
             <div className="text-xs font-semibold text-white truncate">{currentUserDisplayName}</div>
             <div className="text-[11px] font-mono-nums text-slate-400 truncate">
@@ -593,8 +607,8 @@ export const SuperadminConsoleView: React.FC<SuperadminConsoleViewProps> = ({
           </div>
         )}
 
-        <nav className="flex-1 p-2.5 space-y-1">
-          {!sidebarCollapsed && (
+        <nav className="flex-1 p-2.5 space-y-1 overflow-y-auto">
+          {!isSidebarCollapsed && (
             <div className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
               Superadmin
             </div>
@@ -605,9 +619,10 @@ export const SuperadminConsoleView: React.FC<SuperadminConsoleViewProps> = ({
               <button
                 key={item.id}
                 type="button"
-                title={sidebarCollapsed ? item.label : undefined}
+                title={isSidebarCollapsed ? item.label : undefined}
                 onClick={() => {
                   setSection(item.id);
+                  setSidebarCollapsed(false);
                   setMobileMenuOpen(false);
                 }}
                 className={`w-full flex items-center gap-3 px-3 py-2 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
@@ -617,7 +632,7 @@ export const SuperadminConsoleView: React.FC<SuperadminConsoleViewProps> = ({
                 }`}
               >
                 {item.icon}
-                {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
+                {!isSidebarCollapsed && <span className="truncate">{item.label}</span>}
               </button>
             );
           })}
@@ -626,11 +641,12 @@ export const SuperadminConsoleView: React.FC<SuperadminConsoleViewProps> = ({
         <div className="p-3 border-t border-slate-800">
           <button
             type="button"
+            title={isSidebarCollapsed ? 'Sign Out' : undefined}
             onClick={onSignOut}
             className="w-full flex items-center gap-3 px-3 py-2 rounded-md text-xs font-medium text-slate-400 hover:text-white hover:bg-slate-900"
           >
             <LogOut className="w-4 h-4 shrink-0" />
-            {!sidebarCollapsed && <span>Sign Out</span>}
+            {!isSidebarCollapsed && <span>Sign Out</span>}
           </button>
         </div>
       </aside>
@@ -638,8 +654,9 @@ export const SuperadminConsoleView: React.FC<SuperadminConsoleViewProps> = ({
       {/* Main Content */}
       <div
         className="flex-1 flex flex-col min-w-0"
-        onClick={() => {
+        onPointerDownCapture={() => {
           if (sidebarCollapsed) setSidebarCollapsed(false);
+          if (mobileMenuOpen) setMobileMenuOpen(false);
         }}
       >
         <header className="h-16 bg-white border-b border-slate-200 px-6 flex items-center justify-between gap-6 shrink-0">

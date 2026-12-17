@@ -25,14 +25,40 @@ import type {
   Voucher,
 } from '../types';
 
-let inMemoryAuthToken: string | null = null;
+const SESSION_TOKEN_KEY = 'tour_erp_session_token';
+
+function readStoredToken(): string | null {
+  try {
+    return typeof window !== 'undefined' ? window.sessionStorage.getItem(SESSION_TOKEN_KEY) : null;
+  } catch {
+    return null;
+  }
+}
+
+let inMemoryAuthToken: string | null = readStoredToken();
+let onUnauthorizedHandler: ((message: string) => void) | null = null;
 
 export function setAuthToken(token: string | null): void {
   inMemoryAuthToken = token;
+  try {
+    if (typeof window !== 'undefined') {
+      if (token) {
+        window.sessionStorage.setItem(SESSION_TOKEN_KEY, token);
+      } else {
+        window.sessionStorage.removeItem(SESSION_TOKEN_KEY);
+      }
+    }
+  } catch {
+    // Ignore storage quota or private browsing restrictions
+  }
 }
 
 export function getAuthToken(): string | null {
   return inMemoryAuthToken;
+}
+
+export function setOnUnauthorizedHandler(handler: ((message: string) => void) | null): void {
+  onUnauthorizedHandler = handler;
 }
 
 export interface LoginPayload {
@@ -135,6 +161,7 @@ async function apiFetch<T>(url: string, options: RequestInit = {}): Promise<T> {
   if (options.body && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
+  const sentToken = Boolean(inMemoryAuthToken);
   if (inMemoryAuthToken) {
     headers.set('Authorization', `Bearer ${inMemoryAuthToken}`);
   }
@@ -155,6 +182,10 @@ async function apiFetch<T>(url: string, options: RequestInit = {}): Promise<T> {
       typeof data === 'object' && data !== null && 'error' in data && typeof (data as { error: unknown }).error === 'string'
         ? (data as { error: string }).error
         : `Request failed (${res.status})`;
+    if (res.status === 401 && sentToken) {
+      setAuthToken(null);
+      onUnauthorizedHandler?.(errMsg);
+    }
     throw new Error(errMsg);
   }
 
@@ -211,6 +242,10 @@ export async function apiStopImpersonation(): Promise<AuthResponse> {
   });
   setAuthToken(data.token);
   return data;
+}
+
+export async function apiRestoreSession(): Promise<AuthResponse> {
+  return apiFetch<AuthResponse>('/api/auth/session');
 }
 
 export function apiFetchBootstrap(): Promise<BootstrapResponse> {

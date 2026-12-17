@@ -23,11 +23,14 @@ import {
 import {
   apiFetchBootstrap,
   apiFetchLiveFxRates,
+  apiRestoreSession,
   apiSendOverdueEmail,
   apiStopImpersonation,
   AuthResponse,
+  getAuthToken,
   LiveFxRatesResponse,
   setAuthToken,
+  setOnUnauthorizedHandler,
   SubscriptionStateInfo,
 } from './api/client';
 import { BookingsWorkspace } from './components/BookingsWorkspace';
@@ -95,6 +98,8 @@ function AppShell() {
   const [liveFxInfo, setLiveFxInfo] = useState<LiveFxRatesResponse | null>(null);
   const [fxRefreshing, setFxRefreshing] = useState(false);
   const [loadingWorkspace, setLoadingWorkspace] = useState(false);
+  const [restoringSession, setRestoringSession] = useState<boolean>(() => Boolean(getAuthToken()));
+  const [sessionNotice, setSessionNotice] = useState<string | null>(null);
   const [registeringNewBusiness, setRegisteringNewBusiness] = useState(false);
 
   const [activeBranchCode, setActiveBranchCode] = useState<string>('ATS');
@@ -161,6 +166,7 @@ function AppShell() {
 
   const handleAuthSuccess = useCallback(
     async (auth: AuthResponse) => {
+      setSessionNotice(null);
       setAuthToken(auth.token);
       setCurrentUser(auth.user);
       setActiveTenant(auth.tenant);
@@ -227,7 +233,7 @@ function AppShell() {
     await handleAuthSuccess(auth);
   }, [handleAuthSuccess]);
 
-  const handleSignOut = () => {
+  const clearWorkspaceState = useCallback(() => {
     setAuthToken(null);
     setLiveFxRates(null);
     setLiveFxInfo(null);
@@ -251,7 +257,48 @@ function AppShell() {
     setTenantUsers([]);
     setRegisteringNewBusiness(false);
     setActiveSection('dashboard');
-  };
+  }, []);
+
+  const handleSignOut = useCallback(() => {
+    setSessionNotice(null);
+    clearWorkspaceState();
+  }, [clearWorkspaceState]);
+
+  useEffect(() => {
+    setOnUnauthorizedHandler((msg) => {
+      clearWorkspaceState();
+      setSessionNotice(msg || 'Session expired or invalid. Please log in again.');
+    });
+    return () => setOnUnauthorizedHandler(null);
+  }, [clearWorkspaceState]);
+
+  useEffect(() => {
+    const existingToken = getAuthToken();
+    if (!existingToken) {
+      setRestoringSession(false);
+      return;
+    }
+    let cancelled = false;
+    apiRestoreSession()
+      .then(async (auth) => {
+        if (!cancelled) {
+          await handleAuthSuccess(auth);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setAuthToken(null);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setRestoringSession(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [handleAuthSuccess]);
 
   const activeRole: UserRole = currentUser?.role || 'reservations';
   const activePermissions: AppPermission[] = useMemo(
@@ -362,11 +409,20 @@ function AppShell() {
     [contacts]
   );
 
+  if (restoringSession && !currentUser) {
+    return (
+      <div className="min-h-screen bg-stone-50 flex items-center justify-center">
+        <div className="text-sm text-slate-600">Restoring your workspace session...</div>
+      </div>
+    );
+  }
+
   // Signed-Out Gate -> UltimatePOS Login & Business Registration Wizard
   if (!currentUser || !activeTenant) {
     return (
       <WorkspaceOnboarding
         initialMode="login"
+        sessionNotice={sessionNotice}
         onAuthSuccess={(auth) => void handleAuthSuccess(auth)}
       />
     );
@@ -530,23 +586,30 @@ function AppShell() {
       ? currentUser.customRoleName
       : ROLE_LABELS[activeRole];
 
+  const isSidebarCollapsed = sidebarCollapsed && !mobileMenuOpen;
+
   return (
     <div className="min-h-screen bg-stone-50 flex">
       {mobileMenuOpen && (
-        <div
+        <button
+          type="button"
+          aria-label="Close navigation menu"
           className="no-print md:hidden fixed inset-0 bg-slate-900/40 z-30"
-          onClick={() => setMobileMenuOpen(false)}
+          onClick={() => {
+            setMobileMenuOpen(false);
+            setSidebarCollapsed(false);
+          }}
         />
       )}
 
       {/* Collapsible Left ERP Sidebar */}
       <aside
         className={`no-print bg-slate-950 text-slate-200 flex flex-col border-r border-slate-900 transition-all shrink-0 ${
-          !mobileMenuOpen && sidebarCollapsed ? 'w-[68px]' : 'w-64'
+          isSidebarCollapsed ? 'w-[68px]' : 'w-64 max-w-[82vw]'
         } ${mobileMenuOpen ? 'fixed inset-y-0 left-0 z-40' : 'hidden md:flex'}`}
       >
         <div className="h-16 px-4 flex items-center justify-between border-b border-slate-800">
-          {!sidebarCollapsed && (
+          {!isSidebarCollapsed && (
             <div className="flex items-center gap-2.5 min-w-0">
               <img
                 src={LOGO_ASSET_PATH}
@@ -561,19 +624,26 @@ function AppShell() {
           )}
           <button
             type="button"
-            onClick={() => setSidebarCollapsed((c) => !c)}
+            onClick={() => {
+              if (mobileMenuOpen) {
+                setMobileMenuOpen(false);
+                setSidebarCollapsed(false);
+              } else {
+                setSidebarCollapsed((c) => !c);
+              }
+            }}
             className={`p-1.5 text-slate-400 hover:text-white rounded hover:bg-slate-800 ${
-              sidebarCollapsed ? 'mx-auto' : 'ml-auto'
+              isSidebarCollapsed ? 'mx-auto' : 'ml-auto'
             }`}
-            title={sidebarCollapsed ? 'Expand Sidebar' : 'Collapse Sidebar'}
-            aria-label={sidebarCollapsed ? 'Expand Sidebar' : 'Collapse Sidebar'}
+            title={mobileMenuOpen ? 'Close Menu' : isSidebarCollapsed ? 'Expand Sidebar' : 'Collapse Sidebar'}
+            aria-label={mobileMenuOpen ? 'Close Menu' : isSidebarCollapsed ? 'Expand Sidebar' : 'Collapse Sidebar'}
           >
-            {sidebarCollapsed ? <ChevronRight className="w-4 h-4" /> : <ChevronLeft className="w-4 h-4" />}
+            {isSidebarCollapsed ? <ChevronRight className="w-4 h-4" /> : <ChevronLeft className="w-4 h-4" />}
           </button>
         </div>
 
         {/* Active Signed-In User & Business Context */}
-        {!sidebarCollapsed && (
+        {!isSidebarCollapsed && (
           <div className="p-3 border-b border-slate-800 space-y-1">
             <div className="text-xs font-semibold text-white truncate">{currentUser.displayName}</div>
             <div className="text-[11px] text-slate-400 truncate font-mono-nums">
@@ -594,8 +664,9 @@ function AppShell() {
                 <div key={item.id} className="space-y-1">
                   <button
                     type="button"
+                    title={isSidebarCollapsed ? item.label : undefined}
                     onClick={() => {
-                      if (sidebarCollapsed) {
+                      if (isSidebarCollapsed) {
                         setSidebarCollapsed(false);
                         setReportsMenuOpen(true);
                         setActiveSection('reports');
@@ -613,9 +684,9 @@ function AppShell() {
                   >
                     <span className="flex items-center gap-3 min-w-0">
                       {item.icon}
-                      {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
+                      {!isSidebarCollapsed && <span className="truncate">{item.label}</span>}
                     </span>
-                    {!sidebarCollapsed &&
+                    {!isSidebarCollapsed &&
                       (reportsMenuOpen ? (
                         <ChevronDown className="w-3.5 h-3.5 shrink-0 text-slate-400" />
                       ) : (
@@ -623,7 +694,7 @@ function AppShell() {
                       ))}
                   </button>
 
-                  {!sidebarCollapsed && reportsMenuOpen && (
+                  {!isSidebarCollapsed && reportsMenuOpen && (
                     <div className="ml-4 pl-3 border-l border-slate-800 space-y-0.5 py-0.5">
                       <button
                         type="button"
@@ -671,8 +742,9 @@ function AppShell() {
                 <div key={item.id} className="space-y-1">
                   <button
                     type="button"
+                    title={isSidebarCollapsed ? item.label : undefined}
                     onClick={() => {
-                      if (sidebarCollapsed) {
+                      if (isSidebarCollapsed) {
                         setSidebarCollapsed(false);
                         setUsersMenuOpen(true);
                         setActiveSection('users');
@@ -690,9 +762,9 @@ function AppShell() {
                   >
                     <span className="flex items-center gap-3 min-w-0">
                       {item.icon}
-                      {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
+                      {!isSidebarCollapsed && <span className="truncate">{item.label}</span>}
                     </span>
-                    {!sidebarCollapsed &&
+                    {!isSidebarCollapsed &&
                       (usersMenuOpen ? (
                         <ChevronDown className="w-3.5 h-3.5 shrink-0 text-slate-400" />
                       ) : (
@@ -700,7 +772,7 @@ function AppShell() {
                       ))}
                   </button>
 
-                  {!sidebarCollapsed && usersMenuOpen && (
+                  {!isSidebarCollapsed && usersMenuOpen && (
                     <div className="ml-4 pl-3 border-l border-slate-800 space-y-0.5 py-0.5">
                       <button
                         type="button"
@@ -726,9 +798,10 @@ function AppShell() {
               <button
                 key={item.id}
                 type="button"
-                title={sidebarCollapsed ? item.label : undefined}
+                title={isSidebarCollapsed ? item.label : undefined}
                 onClick={() => {
                   setActiveSection(item.id);
+                  setSidebarCollapsed(false);
                   setMobileMenuOpen(false);
                 }}
                 className={`w-full flex items-center gap-3 px-3 py-2 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
@@ -738,7 +811,7 @@ function AppShell() {
                 }`}
               >
                 {item.icon}
-                {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
+                {!isSidebarCollapsed && <span className="truncate">{item.label}</span>}
               </button>
             );
           })}
@@ -747,11 +820,12 @@ function AppShell() {
         <div className="p-3 border-t border-slate-800">
           <button
             type="button"
+            title={isSidebarCollapsed ? 'Sign Out' : undefined}
             onClick={handleSignOut}
             className="w-full flex items-center gap-3 px-3 py-2 rounded-md text-xs font-medium text-slate-400 hover:text-white hover:bg-slate-900"
           >
             <LogOut className="w-4 h-4 shrink-0" />
-            {!sidebarCollapsed && <span>Sign Out</span>}
+            {!isSidebarCollapsed && <span>Sign Out</span>}
           </button>
         </div>
       </aside>
@@ -759,8 +833,9 @@ function AppShell() {
       {/* Main Content Viewport */}
       <div
         className="flex-1 flex flex-col min-w-0"
-        onClick={() => {
+        onPointerDownCapture={() => {
           if (sidebarCollapsed) setSidebarCollapsed(false);
+          if (mobileMenuOpen) setMobileMenuOpen(false);
         }}
       >
         {impersonatedBy && (

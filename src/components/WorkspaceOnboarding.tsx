@@ -22,6 +22,7 @@ const REMEMBERED_USERNAME_KEY = 'tour_erp_remembered_username';
 
 interface WorkspaceOnboardingProps {
   initialMode?: 'login' | 'register';
+  sessionNotice?: string | null;
   onAuthSuccess: (auth: AuthResponse) => void;
   onCancelRegister?: () => void;
 }
@@ -37,6 +38,7 @@ const TENANT_DEMO_ACCOUNTS = [
 
 export const WorkspaceOnboarding: React.FC<WorkspaceOnboardingProps> = ({
   initialMode = 'login',
+  sessionNotice = null,
   onAuthSuccess,
   onCancelRegister,
 }) => {
@@ -515,9 +517,9 @@ export const WorkspaceOnboarding: React.FC<WorkspaceOnboardingProps> = ({
       <div className="max-w-md w-full space-y-4">
         <div className="bg-white border border-slate-200 rounded-xl p-7 sm:p-8 shadow-xs space-y-6">
           <form onSubmit={handleLoginSubmit} className="space-y-4">
-            {loginError && (
+            {(loginError || sessionNotice) && (
               <div className="bg-rose-50 border border-rose-200 rounded-md px-3.5 py-2.5 text-xs font-medium text-rose-900">
-                {loginError}
+                {loginError || sessionNotice}
               </div>
             )}
 
