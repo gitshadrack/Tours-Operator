@@ -534,7 +534,7 @@ export const WorkspaceOnboarding: React.FC<WorkspaceOnboardingProps> = ({
                   required
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
-                  placeholder="Enter username (e.g. superadmin or aloha_admin)"
+                  placeholder="Enter your username"
                   className="w-full pl-9 pr-3 py-2.5 text-sm border border-slate-300 rounded-md focus:outline-none focus:border-emerald-800"
                 />
               </div>
@@ -599,24 +599,6 @@ export const WorkspaceOnboarding: React.FC<WorkspaceOnboardingProps> = ({
               <span className="font-mono-nums">Pass: 123456</span>
             </div>
 
-            <button
-              type="button"
-              disabled={loggingIn}
-              onClick={() => void handleDemoLogin('superadmin')}
-              className="w-full text-left px-3 py-2.5 rounded-md border border-slate-900 bg-slate-950 text-white hover:bg-slate-900 transition-colors disabled:opacity-50"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold">SaaS Superadmin Control Panel</span>
-                <span className="text-[11px] font-mono-nums text-emerald-400">superadmin</span>
-              </div>
-              <div className="text-[11px] text-slate-300 mt-0.5">
-                Manage all tour businesses, packages, approvals &amp; SaaS earnings
-              </div>
-            </button>
-
-            <div className="text-[11px] font-medium text-slate-500 pt-0.5">
-              Sample Tour Businesses (Regular Tenants)
-            </div>
             <div className="grid grid-cols-2 gap-2">
               {TENANT_DEMO_ACCOUNTS.map((acc) => (
                 <button
