@@ -1,0 +1,6 @@
+{
+  "name": "Aloha Tours & Safaris",
+  "description": "Invoice and accommodation voucher generation, payment tracking dashboard, PDF export, automated overdue reminders, and secure customer payment portal for Aloha Tours & Safaris.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

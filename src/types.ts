@@ -1,0 +1,748 @@
+export type CurrencyCode = 'USD' | 'KES' | 'EUR';
+export type SubscriptionPlanId = string;
+export type PackageInterval = 'Monthly' | 'Quarterly' | 'Yearly' | 'Lifetime';
+export type SubscriptionStatus = 'Active' | 'Trial' | 'Expired' | 'Waiting Approval' | 'Inactive';
+export type SubscriptionTxStatus = 'Approved' | 'Waiting' | 'Declined' | 'Expired';
+export type SubscriptionPaymentMethod = 'Bank Transfer' | 'M-Pesa' | 'Card' | 'Manual/Admin';
+export type BillingCycle = 'monthly' | 'annual';
+export type UserRole = 'superadmin' | 'admin' | 'reservations' | 'accounts' | 'driver_guide' | 'client' | 'custom';
+export type AppPermission =
+  | 'dashboard'
+  | 'contacts'
+  | 'bookings'
+  | 'vouchers'
+  | 'invoices'
+  | 'reports'
+  | 'overdue'
+  | 'users'
+  | 'settings'
+  | 'portal';
+
+export interface PackageModules {
+  vouchers: boolean;
+  advanceInvoices: boolean;
+  statements: boolean;
+  clientPortal: boolean;
+  fleetDispatch: boolean;
+  multiCurrency: boolean;
+  automatedOverdueEmails: boolean;
+}
+
+export const DEFAULT_PACKAGE_MODULES: PackageModules = {
+  vouchers: true,
+  advanceInvoices: true,
+  statements: true,
+  clientPortal: true,
+  fleetDispatch: true,
+  multiCurrency: true,
+  automatedOverdueEmails: true,
+};
+
+export interface SubscriptionPackage {
+  id: string;
+  name: string;
+  description: string;
+  price: number;
+  currency: CurrencyCode;
+  interval: PackageInterval;
+  trialDays: number;
+  maxBusinessUnits: number; // 0 = unlimited
+  maxUsers: number; // 0 = unlimited
+  maxMonthlyDocs: number; // 0 = unlimited bookings/invoices per month
+  modules: PackageModules;
+  isActive: boolean;
+  isPopular: boolean;
+  sortOrder: number;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface SubscriptionTransaction {
+  id: string;
+  tenantId: string;
+  businessName: string;
+  packageId: string;
+  packageName: string;
+  status: SubscriptionTxStatus;
+  startDate: string;
+  trialEndDate: string;
+  endDate: string;
+  paidVia: SubscriptionPaymentMethod;
+  paymentTransactionRef: string;
+  amountPaid: number;
+  currency: CurrencyCode;
+  notes?: string;
+  createdBy: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface PlatformSettings {
+  appName: string;
+  logoUrl: string;
+  supportEmail: string;
+  supportPhone: string;
+  defaultCurrency: CurrencyCode;
+  gracePeriodDays: number;
+  paymentInstructions: string;
+  enabledGateways: {
+    bankTransfer: boolean;
+    mpesa: boolean;
+    card: boolean;
+  };
+}
+
+export interface BusinessUnit {
+  code: string;
+  name: string;
+  city: string;
+  invoicePrefix: string;
+  voucherPrefix: string;
+}
+
+export interface SubscriptionPlanSpec {
+  id: string;
+  name: string;
+  audience: string;
+  monthlyPriceUsd: number;
+  annualMonthlyPriceUsd: number;
+  monthlyDocLimit: number;
+  teamSeatLimit: number;
+  automatedOverdueEmails: boolean;
+  customLetterhead: boolean;
+  onlinePortalPayments: boolean;
+  summary: string;
+}
+
+export const SUBSCRIPTION_PLANS: Record<string, SubscriptionPlanSpec> = {
+  starter: {
+    id: 'starter',
+    name: 'Starter Tour Plan',
+    audience: 'For boutique safari operators',
+    monthlyPriceUsd: 39,
+    annualMonthlyPriceUsd: 32,
+    monthlyDocLimit: 40,
+    teamSeatLimit: 3,
+    automatedOverdueEmails: false,
+    customLetterhead: true,
+    onlinePortalPayments: false,
+    summary: 'Core bookings, vouchers, and advance invoicing for small operator teams (up to 3 users, 1 branch).',
+  },
+  growth: {
+    id: 'growth',
+    name: 'Professional Safari ERP',
+    audience: 'For scaling tour agencies',
+    monthlyPriceUsd: 99,
+    annualMonthlyPriceUsd: 79,
+    monthlyDocLimit: 300,
+    teamSeatLimit: 12,
+    automatedOverdueEmails: true,
+    customLetterhead: true,
+    onlinePortalPayments: true,
+    summary: 'Full multi-currency ERP, vouchers, client portal, fleet dispatch, statements, and up to 12 staff seats.',
+  },
+  enterprise: {
+    id: 'enterprise',
+    name: 'Enterprise Multi-Branch',
+    audience: 'For multi-branch DMCs',
+    monthlyPriceUsd: 249,
+    annualMonthlyPriceUsd: 199,
+    monthlyDocLimit: 0,
+    teamSeatLimit: 0,
+    automatedOverdueEmails: true,
+    customLetterhead: true,
+    onlinePortalPayments: true,
+    summary: 'Unlimited branches, unlimited users, unlimited monthly bookings & invoices, and full module suite.',
+  },
+};
+
+export interface Tenant {
+  id: string;
+  name: string;
+  legalName: string;
+  poBoxAddress: string;
+  voucherAddress: string;
+  phone: string;
+  email: string;
+  taxPin: string;
+  defaultClause: string;
+  businessUnits: BusinessUnit[];
+  currency: CurrencyCode;
+  isActive: boolean;
+  packageId: string;
+  packageName: string;
+  plan: string;
+  subscriptionStatus: SubscriptionStatus;
+  billingCycle: BillingCycle;
+  maxBusinessUnits: number; // 0 = unlimited
+  maxUsers: number; // 0 = unlimited
+  monthlyDocLimit: number; // 0 = unlimited
+  enabledModules: PackageModules;
+  trialEndsAt: string;
+  currentPeriodEnd: string;
+  ownerUid: string;
+  ownerEmail: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface ErpUser {
+  id: string;
+  tenantId: string;
+  businessId?: string | null;
+  isSuperadmin?: boolean;
+  prefix: string;
+  firstName: string;
+  lastName: string;
+  displayName: string;
+  email: string;
+  username: string;
+  role: UserRole;
+  customRoleName?: string;
+  permissions: AppPermission[];
+  allowedUnitCodes: string[];
+  defaultUnitCode: string;
+  isActive: boolean;
+  contactId?: string;
+  lastLoginAt?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export type ContactType = 'client' | 'supplier';
+export type SupplierBillingMode = 'charge_company' | 'client_direct';
+
+export interface SupplierRates {
+  singleRate: number;
+  twinRate: number;
+  doubleRate: number;
+  tripleRate: number;
+  defaultMealPlan: MealPlan;
+  defaultBillingMode: SupplierBillingMode;
+  paymentTermsDays: number;
+}
+
+export interface Contact {
+  id: string;
+  tenantId: string;
+  type: ContactType;
+  category: string;
+  name: string;
+  email: string;
+  phone: string;
+  address: string;
+  taxPin: string;
+  currency: CurrencyCode;
+  openingBalance: number;
+  creditLimit: number;
+  notes: string;
+  supplierRates?: SupplierRates;
+  createdBy: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export type BookingStatus = 'Inquiry' | 'Confirmed' | 'Amended' | 'Cancelled' | 'Completed';
+export type DispatchStatus = 'Unassigned' | 'Assigned' | 'En Route' | 'Completed';
+
+export interface BookingDispatch {
+  driverName: string;
+  driverPhone: string;
+  vehicleReg: string;
+  vehicleType: string;
+  pickupTime: string;
+  dropoffTime: string;
+  pickupLocation: string;
+  dispatchStatus: DispatchStatus;
+}
+
+export interface AmendmentHistoryEntry {
+  date: string;
+  summary: string;
+  oldDates: string;
+  newDates: string;
+  oldRooms: string;
+  newRooms: string;
+  feeAmount: number;
+  feeCurrency: CurrencyCode;
+}
+
+export interface Booking {
+  id: string;
+  tenantId: string;
+  branchCode: string;
+  bookingRef: string;
+  clientId: string;
+  clientName: string;
+  clientEmail: string;
+  favourOf: string;
+  adults: number;
+  children: number;
+  startDate: string;
+  endDate: string;
+  balanceDueDate: string;
+  status: BookingStatus;
+  notes: string;
+  dispatch?: BookingDispatch;
+  amendmentHistory?: AmendmentHistoryEntry[];
+  cancellationFee?: number;
+  refundAmount?: number;
+  createdBy: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export type BookingRequestType = 'amendment' | 'cancellation';
+export type BookingRequestStatus = 'pending' | 'approved' | 'declined';
+
+export interface BookingRequest {
+  id: string;
+  tenantId: string;
+  bookingId: string;
+  bookingRef: string;
+  clientId: string;
+  clientName: string;
+  clientEmail: string;
+  requestType: BookingRequestType;
+  preferredDates: string;
+  message: string;
+  status: BookingRequestStatus;
+  staffNotes: string;
+  requestedByUid: string;
+  resolvedByUid?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface AgencySnapshot {
+  name: string;
+  legalName: string;
+  address: string;
+  phone: string;
+  email: string;
+}
+
+export interface InvoiceLineItem {
+  description: string;
+  qty: number;
+  rate: number;
+  amount: number;
+}
+
+export type InvoiceStatus = 'pending' | 'partial' | 'paid' | 'overdue' | 'cancelled';
+export type InvoiceType = 'Advance' | 'Proforma' | 'Tax Invoice';
+
+export interface Invoice {
+  id: string;
+  tenantId: string;
+  branchCode: string;
+  invoiceType: InvoiceType;
+  bookingId: string;
+  clientId: string;
+  agencySnapshot: AgencySnapshot;
+  invoiceNo: string;
+  issueDate: string;
+  dueDate: string;
+  lpoNo: string;
+  customerName: string;
+  customerEmail: string;
+  customerAddress: string;
+  serviceRenderedSummary: string;
+  lineItems: InvoiceLineItem[];
+  totalDue: number;
+  paidAmount: number;
+  currency: CurrencyCode;
+  fxRateToBase?: number;
+  version?: number;
+  status: InvoiceStatus;
+  portalToken: string;
+  lastReminderSentAt: string;
+  reminderCount: number;
+  createdBy: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export type VoucherAction = 'RESERVE' | 'AMEND' | 'CANCEL';
+export type MealPlan = 'BB' | 'HB' | 'FB' | 'AI' | 'NONE';
+export type VoucherRequestStatus = 'CONFIRMED' | 'CANCELLED' | 'WAITLISTED' | 'PENDING' | 'AMENDED';
+export type VoucherCopyEdition = 'WHITE' | 'BLUE' | 'YELLOW';
+
+export interface Voucher {
+  id: string;
+  tenantId: string;
+  branchCode: string;
+  bookingId: string;
+  supplierId: string;
+  voucherNo: string;
+  toRecipient: string;
+  unit: string;
+  ats: string;
+  favourOf: string;
+  datesLabel: string;
+  actionType: VoucherAction;
+  dateRequiredIn: string;
+  dateRequiredOut: string;
+  nights: number;
+  amendedFromIn: string;
+  amendedFromOut: string;
+  twinWb: string;
+  singleWb: string;
+  doubleWb: string;
+  tripleWb: string;
+  amendedTwinWb: string;
+  amendedSingleWb: string;
+  amendedDoubleWb: string;
+  amendedTripleWb: string;
+  chargeAloha: boolean;
+  extrasDirectCash: boolean;
+  customBillingClause?: string;
+  mealPlan: MealPlan;
+  specialRequirementsFlag: boolean;
+  specialRequirements: string;
+  requestStatus: VoucherRequestStatus;
+  confirmationRef?: string;
+  followUpDate?: string;
+  supplierCost?: number;
+  supplierCurrency?: CurrencyCode;
+  supplierPaidAmount?: number;
+  fxRateToBase?: number;
+  version?: number;
+  amendmentHistory?: AmendmentHistoryEntry[];
+  signedBy: string;
+  company: string;
+  confirmationDate: string;
+  copyEdition: VoucherCopyEdition;
+  linkedInvoiceId: string;
+  createdBy: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export type PaymentMethod = 'card' | 'mpesa' | 'bank_transfer' | 'cash';
+
+export interface PaymentAllocation {
+  invoiceId: string;
+  invoiceNo: string;
+  amount: number;
+}
+
+export interface Payment {
+  id: string;
+  tenantId: string;
+  invoiceId: string;
+  invoiceNo: string;
+  customerEmail: string;
+  customerName: string;
+  amount: number;
+  currency?: CurrencyCode;
+  fxRateToBase?: number;
+  paymentDate?: string;
+  receiptNo?: string;
+  reconciled?: boolean;
+  allocations?: PaymentAllocation[];
+  method: PaymentMethod;
+  reference: string;
+  status: 'completed' | 'pending' | 'failed';
+  paidByUid: string;
+  createdAt?: unknown;
+}
+
+export type TripExpenseCategory =
+  | 'Accommodation'
+  | 'Transport / Fuel'
+  | 'Park Fees'
+  | 'Guide / Driver'
+  | 'Flights / Transfers'
+  | 'Misc';
+
+export interface TripExpense {
+  id: string;
+  tenantId: string;
+  bookingId: string;
+  bookingRef: string;
+  supplierId: string;
+  supplierName: string;
+  voucherId: string;
+  category: TripExpenseCategory;
+  description: string;
+  currency: CurrencyCode;
+  amount: number;
+  fxRateToBase: number;
+  expenseDate: string;
+  paymentStatus: 'unpaid' | 'paid';
+  reference: string;
+  createdBy: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export type AdjustmentType =
+  | 'credit_note'
+  | 'refund'
+  | 'amendment_fee'
+  | 'cancellation_fee'
+  | 'supplier_settlement';
+
+export interface LedgerAdjustment {
+  id: string;
+  tenantId: string;
+  contactId: string;
+  contactName: string;
+  contactType: ContactType;
+  bookingId: string;
+  invoiceId: string;
+  adjustmentType: AdjustmentType;
+  reference: string;
+  currency: CurrencyCode;
+  amount: number;
+  fxRateToBase: number;
+  issueDate: string;
+  reason: string;
+  reconciled: boolean;
+  createdBy: string;
+  createdAt?: unknown;
+}
+
+export interface EmailLog {
+  id: string;
+  tenantId: string;
+  invoiceId: string;
+  invoiceNo: string;
+  recipientEmail: string;
+  subject: string;
+  bodyPreview: string;
+  deliveryMode: 'smtp_sent' | 'outbox_queued' | 'failed';
+  sentByUid: string;
+  createdAt?: unknown;
+}
+
+export interface SubscriptionInvoice {
+  id: string;
+  tenantId: string;
+  plan: SubscriptionPlanId;
+  billingCycle: BillingCycle;
+  amount: number;
+  currency: 'USD';
+  method: 'card' | 'mpesa' | 'bank_transfer';
+  reference: string;
+  status: 'paid' | 'trialing';
+  paidByUid: string;
+  createdAt?: unknown;
+}
+
+export interface LedgerEntry {
+  date: string;
+  reference: string;
+  type: 'Opening' | 'Invoice' | 'Payment' | 'Voucher' | 'Credit Note' | 'Refund' | 'Fee' | 'Expense' | 'Settlement';
+  description: string;
+  debit: number;
+  credit: number;
+  runningBalance: number;
+  fxNote?: string;
+  reconciled?: boolean;
+}
+
+export interface AgingBuckets {
+  contactId: string;
+  contactName: string;
+  currency: CurrencyCode;
+  current: number;
+  days31To60: number;
+  days61To90: number;
+  days90Plus: number;
+  total: number;
+}
+
+export interface SuperadminTenantSummary {
+  tenant: Tenant;
+  effectiveStatus: SubscriptionStatus;
+  isLocked: boolean;
+  lockReason?: string;
+  adminUsername: string;
+  adminEmail: string;
+  adminDisplayName: string;
+  adminUserId: string;
+  adminIsActive: boolean;
+  usersCount: number;
+  activeUsersCount: number;
+  unitsCount: number;
+  contactsCount: number;
+  bookingsCount: number;
+  invoicesCount: number;
+  vouchersCount: number;
+  monthlyDocsUsed: number;
+  revenueByCurrency: Partial<Record<CurrencyCode, number>>;
+}
+
+export interface MonthlyEarningsPoint {
+  month: string;
+  USD: number;
+  KES: number;
+  EUR: number;
+  count: number;
+}
+
+export interface YearlyEarningsPoint {
+  year: string;
+  USD: number;
+  KES: number;
+  EUR: number;
+  count: number;
+}
+
+export interface SuperadminOverviewResponse {
+  tenants: SuperadminTenantSummary[];
+  packages: SubscriptionPackage[];
+  transactions: SubscriptionTransaction[];
+  platformSettings: PlatformSettings;
+  stats: {
+    totalBusinesses: number;
+    activeBusinesses: number;
+    trialBusinesses: number;
+    expiredOrInactiveBusinesses: number;
+    newSubscriptionsThisMonth: number;
+    newSubscriptionsThisYear: number;
+    pendingPaymentsCount: number;
+    earningsByCurrency: Partial<Record<CurrencyCode, number>>;
+    pendingPaymentsByCurrency: Partial<Record<CurrencyCode, number>>;
+    monthlyEarningsChart: MonthlyEarningsPoint[];
+    yearlyEarningsSummary: YearlyEarningsPoint[];
+  };
+}
+
+export const ROLE_LABELS: Record<UserRole, string> = {
+  superadmin: 'Platform Superadmin',
+  admin: 'Admin',
+  reservations: 'Reservations',
+  accounts: 'Accounts',
+  driver_guide: 'Driver / Guide',
+  client: 'Client Portal',
+  custom: 'Custom Role',
+};
+
+export const ALL_PERMISSIONS: Array<{ id: AppPermission; label: string }> = [
+  { id: 'dashboard', label: 'Dashboard' },
+  { id: 'contacts', label: 'Contacts (Clients & Suppliers)' },
+  { id: 'bookings', label: 'Bookings & Dispatch' },
+  { id: 'vouchers', label: 'Hotel Vouchers' },
+  { id: 'invoices', label: 'Invoices & Payments' },
+  { id: 'reports', label: 'Reports & Statements' },
+  { id: 'overdue', label: 'Overdue Email Alerts' },
+  { id: 'users', label: 'User Management' },
+  { id: 'settings', label: 'Settings & Subscriptions' },
+  { id: 'portal', label: 'Client Portal Preview' },
+];
+
+export const DEFAULT_ROLE_PERMISSIONS: Record<UserRole, AppPermission[]> = {
+  superadmin: ['dashboard', 'users', 'settings'],
+  admin: ['dashboard', 'contacts', 'bookings', 'vouchers', 'invoices', 'reports', 'overdue', 'users', 'settings', 'portal'],
+  reservations: ['dashboard', 'contacts', 'bookings', 'vouchers', 'reports', 'portal'],
+  accounts: ['dashboard', 'contacts', 'invoices', 'reports', 'overdue', 'portal'],
+  driver_guide: ['dashboard', 'bookings', 'reports'],
+  client: ['portal'],
+  custom: ['dashboard', 'bookings'],
+};
+
+export function canAccessSection(
+  role: UserRole,
+  section: string,
+  permissions?: AppPermission[]
+): boolean {
+  if (role === 'superadmin') return false;
+  if (role === 'client') return section === 'portal';
+  if (role === 'admin') return true;
+  const effective = permissions && permissions.length > 0 ? permissions : DEFAULT_ROLE_PERMISSIONS[role] || [];
+  if (section === 'statements') return effective.includes('reports');
+  return effective.includes(section as AppPermission);
+}
+
+export const FIELD_LIMITS = {
+  ID_PATTERN: /^[a-zA-Z0-9_-]+$/,
+  DOC_NO_PATTERN: /^[A-Za-z0-9_-]+$/,
+  MAX_INVOICE_NO: 40,
+  MAX_DATE: 20,
+  MAX_LPO: 60,
+  MAX_NAME: 160,
+  MAX_EMAIL: 160,
+  MAX_ADDRESS: 400,
+  MAX_SUMMARY: 1000,
+  MAX_LINE_ITEMS: 25,
+  MAX_SPECIAL_REQ: 800,
+};
+
+export const DEFAULT_DISPATCH: BookingDispatch = {
+  driverName: '',
+  driverPhone: '',
+  vehicleReg: '',
+  vehicleType: '4x4 Safari Landcruiser',
+  pickupTime: '',
+  dropoffTime: '',
+  pickupLocation: '',
+  dispatchStatus: 'Unassigned',
+};
+
+export function getDefaultFxRate(docCurrency: CurrencyCode, baseCurrency: CurrencyCode): number {
+  if (docCurrency === baseCurrency) return 1;
+  // Approximate default conversion rate: 1 unit of docCurrency = X units of baseCurrency
+  const usdValues: Record<CurrencyCode, number> = {
+    USD: 1,
+    KES: 1 / 129,
+    EUR: 1.08,
+  };
+  return Number((usdValues[docCurrency] / usdValues[baseCurrency]).toFixed(6));
+}
+
+export function calculateNights(checkIn: string, checkOut: string): number {
+  if (!checkIn || !checkOut) return 0;
+  const start = new Date(checkIn);
+  const end = new Date(checkOut);
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return 0;
+  const diff = Math.round((end.getTime() - start.getTime()) / 86400000);
+  return diff > 0 ? diff : 0;
+}
+
+export function formatMoney(amount: number, currency: CurrencyCode = 'USD'): string {
+  const safe = Number.isFinite(amount) ? amount : 0;
+  return new Intl.NumberFormat('en-US', {
+    style: 'currency',
+    currency,
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(safe);
+}
+
+export function isInvoiceOverdue(invoice: Pick<Invoice, 'dueDate' | 'totalDue' | 'paidAmount' | 'status'>): boolean {
+  if (invoice.status === 'paid' || invoice.status === 'cancelled') return false;
+  if (invoice.paidAmount >= invoice.totalDue) return false;
+  if (!invoice.dueDate) return false;
+  const today = new Date().toISOString().slice(0, 10);
+  return invoice.dueDate < today;
+}
+
+export function computeEffectiveStatus(invoice: Pick<Invoice, 'dueDate' | 'totalDue' | 'paidAmount' | 'status'>): InvoiceStatus {
+  if (invoice.status === 'cancelled') return 'cancelled';
+  if (invoice.paidAmount >= invoice.totalDue && invoice.totalDue > 0) return 'paid';
+  if (isInvoiceOverdue(invoice)) return 'overdue';
+  if (invoice.paidAmount > 0) return 'partial';
+  return 'pending';
+}
+
+export function computeDaysPastDue(dueDate: string, refDate = new Date().toISOString().slice(0, 10)): number {
+  if (!dueDate) return 0;
+  const due = new Date(dueDate);
+  const ref = new Date(refDate);
+  if (Number.isNaN(due.getTime()) || Number.isNaN(ref.getTime())) return 0;
+  const diff = Math.floor((ref.getTime() - due.getTime()) / 86400000);
+  return diff > 0 ? diff : 0;
+}
+
+export function sanitizeIdSegment(raw: string): string {
+  const cleaned = raw.trim().replace(/[^a-zA-Z0-9_-]/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '');
+  return cleaned.slice(0, 80) || 'doc';
+}
+
+export function generateSafeId(prefix: string): string {
+  const rand = Math.random().toString(36).slice(2, 8);
+  return `${sanitizeIdSegment(prefix)}_${Date.now().toString(36)}_${rand}`;
+}

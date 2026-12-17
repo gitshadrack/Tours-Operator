@@ -1,0 +1,1027 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  Building2,
+  CalendarDays,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  CreditCard,
+  FileSpreadsheet,
+  FileText,
+  LayoutDashboard,
+  LogOut,
+  MailWarning,
+  Menu,
+  Receipt,
+  Settings,
+  ShieldCheck,
+  Undo2,
+  Users,
+} from 'lucide-react';
+import {
+  apiFetchBootstrap,
+  apiSendOverdueEmail,
+  apiStopImpersonation,
+  AuthResponse,
+  setAuthToken,
+  SubscriptionStateInfo,
+} from './api/client';
+import { BookingsWorkspace } from './components/BookingsWorkspace';
+import { ContactsWorkspace } from './components/ContactsWorkspace';
+import { CustomerPortalView } from './components/CustomerPortalView';
+import { DashboardView } from './components/DashboardView';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { InvoicesWorkspace } from './components/InvoicesWorkspace';
+import { OverdueNotificationsView } from './components/OverdueNotificationsView';
+import { REPORT_MENU_ITEMS, ReportId } from './components/reports/reportTypes';
+import { ReportsHubView } from './components/ReportsHubView';
+import { SubscriptionAndAgencyView } from './components/SubscriptionAndAgencyView';
+import { SubscriptionExpiredView } from './components/SubscriptionExpiredView';
+import { SuperadminConsoleView } from './components/SuperadminConsoleView';
+import { UsersManagementView } from './components/UsersManagementView';
+import { VouchersWorkspace } from './components/VouchersWorkspace';
+import { WorkspaceOnboarding } from './components/WorkspaceOnboarding';
+import {
+  AppPermission,
+  Booking,
+  BookingRequest,
+  canAccessSection,
+  Contact,
+  EmailLog,
+  ErpUser,
+  formatMoney,
+  Invoice,
+  LedgerAdjustment,
+  Payment,
+  PlatformSettings,
+  ROLE_LABELS,
+  SubscriptionPackage,
+  SubscriptionTransaction,
+  Tenant,
+  TripExpense,
+  UserRole,
+  Voucher,
+} from './types';
+import { LOGO_ASSET_PATH } from './utils/pdfExport';
+
+type NavSection =
+  | 'dashboard'
+  | 'contacts'
+  | 'bookings'
+  | 'vouchers'
+  | 'invoices'
+  | 'reports'
+  | 'overdue'
+  | 'users'
+  | 'portal'
+  | 'settings';
+
+function AppShell() {
+  const [currentUser, setCurrentUser] = useState<ErpUser | null>(null);
+  const [activeTenant, setActiveTenant] = useState<Tenant | null>(null);
+  const [impersonatedBy, setImpersonatedBy] = useState<ErpUser | null>(null);
+  const [subscriptionState, setSubscriptionState] = useState<SubscriptionStateInfo | null>(null);
+  const [availablePackages, setAvailablePackages] = useState<SubscriptionPackage[]>([]);
+  const [platformSettings, setPlatformSettings] = useState<PlatformSettings | null>(null);
+  const [myTransactions, setMyTransactions] = useState<SubscriptionTransaction[]>([]);
+  const [loadingWorkspace, setLoadingWorkspace] = useState(false);
+  const [registeringNewBusiness, setRegisteringNewBusiness] = useState(false);
+
+  const [activeBranchCode, setActiveBranchCode] = useState<string>('ATS');
+
+  // Tenant-scoped datasets
+  const [tenantUsers, setTenantUsers] = useState<ErpUser[]>([]);
+  const [contacts, setContacts] = useState<Contact[]>([]);
+  const [bookings, setBookings] = useState<Booking[]>([]);
+  const [bookingRequests, setBookingRequests] = useState<BookingRequest[]>([]);
+  const [invoices, setInvoices] = useState<Invoice[]>([]);
+  const [vouchers, setVouchers] = useState<Voucher[]>([]);
+  const [payments, setPayments] = useState<Payment[]>([]);
+  const [tripExpenses, setTripExpenses] = useState<TripExpense[]>([]);
+  const [adjustments, setAdjustments] = useState<LedgerAdjustment[]>([]);
+  const [emailLogs, setEmailLogs] = useState<EmailLog[]>([]);
+
+  // Navigation & Cross-Module Prefills
+  const [activeSection, setActiveSection] = useState<NavSection>('dashboard');
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [portalInvoiceId, setPortalInvoiceId] = useState<string | null>(null);
+  const [reportsMenuOpen, setReportsMenuOpen] = useState(false);
+  const [usersMenuOpen, setUsersMenuOpen] = useState(false);
+  const [activeReportId, setActiveReportId] = useState<ReportId>('hub');
+  const [statementContactId, setStatementContactId] = useState<string | null>(null);
+  const [focusInvoiceId, setFocusInvoiceId] = useState<string | null>(null);
+  const [focusVoucherId, setFocusVoucherId] = useState<string | null>(null);
+  const [focusBookingId, setFocusBookingId] = useState<string | null>(null);
+  const [prefillVoucherBooking, setPrefillVoucherBooking] = useState<Booking | null>(null);
+  const [prefillInvoiceBooking, setPrefillInvoiceBooking] = useState<Booking | null>(null);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const invId = params.get('invoice');
+    if (invId) setPortalInvoiceId(invId);
+  }, []);
+
+  const refreshBootstrap = useCallback(async () => {
+    const data = await apiFetchBootstrap();
+    setCurrentUser(data.user);
+    setActiveTenant(data.tenant);
+    setImpersonatedBy(data.impersonatedBy || null);
+    setSubscriptionState(data.subscriptionState);
+    setAvailablePackages(data.availablePackages || []);
+    setPlatformSettings(data.platformSettings || null);
+    setMyTransactions(data.myTransactions || []);
+    setContacts(data.contacts);
+    setBookings(data.bookings);
+    setBookingRequests(data.bookingRequests);
+    setInvoices(data.invoices);
+    setVouchers(data.vouchers);
+    setPayments(data.payments);
+    setTripExpenses(data.tripExpenses);
+    setAdjustments(data.adjustments);
+    setEmailLogs(data.emailLogs);
+    setTenantUsers(data.users);
+  }, []);
+
+  const handleAuthSuccess = useCallback(
+    async (auth: AuthResponse) => {
+      setAuthToken(auth.token);
+      setCurrentUser(auth.user);
+      setActiveTenant(auth.tenant);
+      setImpersonatedBy(auth.impersonatedBy || null);
+      setRegisteringNewBusiness(false);
+      if (auth.user.role === 'superadmin') {
+        setSubscriptionState(null);
+        setAvailablePackages([]);
+        setPlatformSettings(null);
+        setMyTransactions([]);
+        setContacts([]);
+        setBookings([]);
+        setBookingRequests([]);
+        setInvoices([]);
+        setVouchers([]);
+        setPayments([]);
+        setTripExpenses([]);
+        setAdjustments([]);
+        setEmailLogs([]);
+        setTenantUsers([]);
+        setLoadingWorkspace(false);
+        return;
+      }
+      setLoadingWorkspace(true);
+      try {
+        await refreshBootstrap();
+        if (auth.user.role === 'client') {
+          setActiveSection('portal');
+        } else {
+          setActiveSection('dashboard');
+        }
+      } finally {
+        setLoadingWorkspace(false);
+      }
+    },
+    [refreshBootstrap]
+  );
+
+  const handleStopImpersonation = useCallback(async () => {
+    const auth = await apiStopImpersonation();
+    await handleAuthSuccess(auth);
+  }, [handleAuthSuccess]);
+
+  const handleSignOut = () => {
+    setAuthToken(null);
+    setCurrentUser(null);
+    setActiveTenant(null);
+    setImpersonatedBy(null);
+    setSubscriptionState(null);
+    setAvailablePackages([]);
+    setPlatformSettings(null);
+    setMyTransactions([]);
+    setContacts([]);
+    setBookings([]);
+    setBookingRequests([]);
+    setInvoices([]);
+    setVouchers([]);
+    setPayments([]);
+    setTripExpenses([]);
+    setAdjustments([]);
+    setEmailLogs([]);
+    setTenantUsers([]);
+    setRegisteringNewBusiness(false);
+    setActiveSection('dashboard');
+  };
+
+  const activeRole: UserRole = currentUser?.role || 'reservations';
+  const activePermissions: AppPermission[] = useMemo(
+    () => currentUser?.permissions || [],
+    [currentUser?.permissions]
+  );
+
+  // Filter business units permitted for the signed-in user
+  const allowedUnits = useMemo(() => {
+    if (!activeTenant) return [];
+    if (!currentUser || currentUser.allowedUnitCodes.includes('ALL')) {
+      return activeTenant.businessUnits;
+    }
+    const allowedSet = new Set(currentUser.allowedUnitCodes);
+    const matched = activeTenant.businessUnits.filter((u) => allowedSet.has(u.code));
+    return matched.length > 0 ? matched : activeTenant.businessUnits;
+  }, [activeTenant, currentUser]);
+
+  useEffect(() => {
+    if (allowedUnits.length > 0) {
+      setActiveBranchCode((prev) =>
+        allowedUnits.some((b) => b.code === prev)
+          ? prev
+          : currentUser?.defaultUnitCode && allowedUnits.some((b) => b.code === currentUser.defaultUnitCode)
+          ? currentUser.defaultUnitCode
+          : allowedUnits[0].code
+      );
+    }
+  }, [allowedUnits, currentUser?.defaultUnitCode]);
+
+  const isSectionAllowedByModule = useCallback(
+    (section: NavSection): boolean => {
+      if (!activeTenant?.enabledModules) return true;
+      if (section === 'vouchers') return activeTenant.enabledModules.vouchers !== false;
+      if (section === 'invoices') return activeTenant.enabledModules.advanceInvoices !== false;
+      if (section === 'portal') return activeTenant.enabledModules.clientPortal !== false;
+      return true;
+    },
+    [activeTenant?.enabledModules]
+  );
+
+  useEffect(() => {
+    if (currentUser && activeTenant && currentUser.role !== 'client' && currentUser.role !== 'superadmin') {
+      if (
+        !canAccessSection(activeRole, activeSection, activePermissions) ||
+        !isSectionAllowedByModule(activeSection)
+      ) {
+        const firstAllowed = (
+          ['dashboard', 'bookings', 'contacts', 'vouchers', 'invoices', 'reports', 'overdue', 'users', 'settings', 'portal'] as NavSection[]
+        ).find(
+          (sec) => canAccessSection(activeRole, sec, activePermissions) && isSectionAllowedByModule(sec)
+        );
+        setActiveSection(firstAllowed || 'dashboard');
+      }
+    }
+  }, [currentUser, activeTenant, activeRole, activePermissions, activeSection, isSectionAllowedByModule]);
+
+  const sendOverdueReminder = useCallback(
+    async (inv: Invoice) => {
+      if (!currentUser || !activeTenant) return;
+      const balance = Math.max(0, inv.totalDue - inv.paidAmount);
+      const portalUrl = `${window.location.origin}/?portal=1&tenant=${encodeURIComponent(activeTenant.id)}&invoice=${encodeURIComponent(inv.id)}`;
+
+      await apiSendOverdueEmail({
+        invoiceId: inv.id,
+        recipientEmail: inv.customerEmail,
+        customerName: inv.customerName,
+        invoiceNo: inv.invoiceNo,
+        lpoNo: inv.lpoNo,
+        amountDueLabel: formatMoney(balance, inv.currency),
+        dueDate: inv.dueDate,
+        portalUrl,
+        agencyName: activeTenant.name,
+        agencyEmail: activeTenant.email,
+        agencyPhone: activeTenant.phone,
+      });
+
+      await refreshBootstrap();
+    },
+    [currentUser, activeTenant, refreshBootstrap]
+  );
+
+  const runBatchReminders = useCallback(
+    async (targets: Invoice[]): Promise<number> => {
+      let sent = 0;
+      for (const inv of targets) {
+        await sendOverdueReminder(inv);
+        sent += 1;
+      }
+      return sent;
+    },
+    [sendOverdueReminder]
+  );
+
+  const monthlyDocsUsed = useMemo(() => {
+    const monthPrefix = new Date().toISOString().slice(0, 7);
+    const monthBookings = bookings.filter((b) =>
+      String(b.createdAt || b.startDate || '').startsWith(monthPrefix)
+    ).length;
+    const monthInvoices = invoices.filter((i) =>
+      String(i.createdAt || i.issueDate || '').startsWith(monthPrefix)
+    ).length;
+    return monthBookings + monthInvoices;
+  }, [bookings, invoices]);
+
+  const operatorClientContacts = useMemo(
+    () => contacts.filter((c) => c.type === 'client'),
+    [contacts]
+  );
+
+  // Signed-Out Gate -> UltimatePOS Login & Business Registration Wizard
+  if (!currentUser || !activeTenant) {
+    return (
+      <WorkspaceOnboarding
+        initialMode="login"
+        onAuthSuccess={(auth) => void handleAuthSuccess(auth)}
+      />
+    );
+  }
+
+  // Registering an additional business tenant from inside Settings
+  if (registeringNewBusiness) {
+    return (
+      <WorkspaceOnboarding
+        initialMode="register"
+        onAuthSuccess={(auth) => void handleAuthSuccess(auth)}
+        onCancelRegister={() => setRegisteringNewBusiness(false)}
+      />
+    );
+  }
+
+  if (loadingWorkspace) {
+    return (
+      <div className="min-h-screen bg-stone-50 flex items-center justify-center">
+        <div className="text-sm text-slate-600">Loading {activeTenant.name} workspace...</div>
+      </div>
+    );
+  }
+
+  // Platform Superadmin Gate -> Multi-Tenant Business Registration & Subscription Enforcement Console
+  if (currentUser.role === 'superadmin') {
+    return (
+      <SuperadminConsoleView
+        currentUserDisplayName={currentUser.displayName}
+        currentUsername={currentUser.username}
+        onImpersonateSuccess={handleAuthSuccess}
+        onSignOut={handleSignOut}
+      />
+    );
+  }
+
+  // Subscription Expiry / Deactivation Lockout Gate
+  if (subscriptionState?.isLocked && platformSettings) {
+    return (
+      <SubscriptionExpiredView
+        tenant={activeTenant}
+        currentUser={currentUser}
+        impersonatedBy={impersonatedBy}
+        subscriptionState={subscriptionState}
+        availablePackages={availablePackages}
+        platformSettings={platformSettings}
+        onRefresh={refreshBootstrap}
+        onStopImpersonation={impersonatedBy ? handleStopImpersonation : undefined}
+        onSignOut={handleSignOut}
+      />
+    );
+  }
+
+  // Client Role Gate -> Strictly Scoped Read-Only Client Self-Service Portal
+  if (currentUser.role === 'client') {
+    return (
+      <div className="min-h-screen bg-stone-50">
+        {impersonatedBy && (
+          <div className="no-print bg-slate-950 text-white px-6 py-2 flex flex-wrap items-center justify-between gap-3 text-xs border-b border-slate-800">
+            <div>
+              Impersonating <span className="font-semibold text-emerald-400">{activeTenant.name}</span> as{' '}
+              <span className="font-mono-nums">@{currentUser.username}</span> (Superadmin: @{impersonatedBy.username})
+            </div>
+            <button
+              type="button"
+              onClick={() => void handleStopImpersonation()}
+              className="inline-flex items-center gap-1.5 px-3 py-1 bg-emerald-700 hover:bg-emerald-600 text-white rounded font-medium"
+            >
+              <Undo2 className="w-3.5 h-3.5" />
+              Return to Superadmin
+            </button>
+          </div>
+        )}
+        <header className="no-print bg-white border-b border-slate-200 px-6 py-4 flex items-center justify-between gap-8">
+          <div className="flex items-center gap-3 min-w-0">
+            <img
+              src={LOGO_ASSET_PATH}
+              alt={activeTenant.name}
+              referrerPolicy="no-referrer"
+              className="w-8 h-8 rounded object-contain border border-slate-200 p-0.5 bg-white shrink-0"
+            />
+            <span className="text-base font-bold text-slate-950 font-display truncate">
+              {activeTenant.name} — Client Self-Service Portal
+            </span>
+          </div>
+          <div className="flex items-center gap-4 shrink-0">
+            <span className="text-xs text-slate-600 hidden sm:inline">
+              {currentUser.displayName} ({currentUser.username})
+            </span>
+            <button
+              type="button"
+              onClick={handleSignOut}
+              className="px-3.5 py-1.5 text-xs font-medium border border-slate-300 rounded-md text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+            >
+              Sign Out
+            </button>
+          </div>
+        </header>
+        <main className="max-w-6xl mx-auto p-6">
+          <CustomerPortalView
+            userUid={currentUser.id}
+            userEmail={currentUser.email || ''}
+            userContactId={currentUser.contactId}
+            tenant={activeTenant}
+            clientContacts={contacts}
+            bookings={bookings}
+            invoices={invoices}
+            payments={payments}
+            bookingRequests={bookingRequests}
+            initialTenantId={activeTenant.id}
+            initialInvoiceId={portalInvoiceId}
+            onRefresh={refreshBootstrap}
+          />
+        </main>
+      </div>
+    );
+  }
+
+  const navItems: Array<{ id: NavSection; label: string; icon: React.ReactNode }> = [
+    { id: 'dashboard', label: 'Dashboard', icon: <LayoutDashboard className="w-4 h-4 shrink-0" /> },
+    { id: 'contacts', label: 'Contacts', icon: <Users className="w-4 h-4 shrink-0" /> },
+    { id: 'bookings', label: 'Bookings & Dates', icon: <CalendarDays className="w-4 h-4 shrink-0" /> },
+    { id: 'vouchers', label: 'Hotel Vouchers', icon: <FileText className="w-4 h-4 shrink-0" /> },
+    { id: 'invoices', label: 'Invoices', icon: <Receipt className="w-4 h-4 shrink-0" /> },
+    { id: 'reports', label: 'Reports & Statements', icon: <FileSpreadsheet className="w-4 h-4 shrink-0" /> },
+    { id: 'overdue', label: 'Overdue Alerts', icon: <MailWarning className="w-4 h-4 shrink-0" /> },
+    { id: 'users', label: 'User Management', icon: <ShieldCheck className="w-4 h-4 shrink-0" /> },
+    { id: 'portal', label: 'Client Portal', icon: <CreditCard className="w-4 h-4 shrink-0" /> },
+    { id: 'settings', label: 'Settings & Plans', icon: <Settings className="w-4 h-4 shrink-0" /> },
+  ];
+
+  const visibleNav = navItems.filter(
+    (item) => canAccessSection(activeRole, item.id, activePermissions) && isSectionAllowedByModule(item.id)
+  );
+  const allowedReportItems = REPORT_MENU_ITEMS.filter((r) => {
+    if (r.id === 'statements' && activeTenant.enabledModules?.statements === false) return false;
+    if (r.id === 'suppliers_vouchers' && activeTenant.enabledModules?.vouchers === false) return false;
+    if (r.id === 'sales_invoices' && activeTenant.enabledModules?.advanceInvoices === false) return false;
+    if (activeRole === 'reservations') {
+      return r.id === 'sales_invoices' || r.id === 'suppliers_vouchers' || r.id === 'bookings';
+    }
+    if (activeRole === 'driver_guide') {
+      return r.id === 'bookings' || r.id === 'suppliers_vouchers';
+    }
+    return true;
+  });
+  const activeReportLabel =
+    activeReportId === 'hub'
+      ? 'Reports Hub'
+      : REPORT_MENU_ITEMS.find((r) => r.id === activeReportId)?.label || 'Reports';
+  const sectionLabel =
+    activeSection === 'reports'
+      ? `Reports / ${activeReportLabel}`
+      : activeSection === 'users'
+      ? 'User Management / Users'
+      : navItems.find((n) => n.id === activeSection)?.label || 'Dashboard';
+  const canDelete = activeRole === 'admin';
+  const roleDisplayLabel =
+    activeRole === 'custom' && currentUser.customRoleName
+      ? currentUser.customRoleName
+      : ROLE_LABELS[activeRole];
+
+  return (
+    <div className="min-h-screen bg-stone-50 flex">
+      {/* Collapsible Left ERP Sidebar */}
+      <aside
+        className={`no-print bg-slate-950 text-slate-200 flex flex-col border-r border-slate-900 transition-all shrink-0 ${
+          sidebarCollapsed ? 'w-[68px]' : 'w-64'
+        } ${mobileMenuOpen ? 'fixed inset-y-0 left-0 z-40' : 'hidden md:flex'}`}
+      >
+        <div className="h-16 px-4 flex items-center justify-between border-b border-slate-800">
+          {!sidebarCollapsed && (
+            <div className="flex items-center gap-2.5 min-w-0">
+              <img
+                src={LOGO_ASSET_PATH}
+                alt="Logo"
+                referrerPolicy="no-referrer"
+                className="w-8 h-8 rounded object-contain bg-white p-0.5 shrink-0"
+              />
+              <span className="text-sm font-bold text-white truncate font-display">
+                {activeTenant.name}
+              </span>
+            </div>
+          )}
+          <button
+            type="button"
+            onClick={() => setSidebarCollapsed((c) => !c)}
+            className="p-1.5 text-slate-400 hover:text-white rounded hover:bg-slate-800 ml-auto"
+            title="Toggle Sidebar"
+          >
+            {sidebarCollapsed ? <ChevronRight className="w-4 h-4" /> : <ChevronLeft className="w-4 h-4" />}
+          </button>
+        </div>
+
+        {/* Active Signed-In User & Business Context */}
+        {!sidebarCollapsed && (
+          <div className="p-3 border-b border-slate-800 space-y-1">
+            <div className="text-xs font-semibold text-white truncate">{currentUser.displayName}</div>
+            <div className="text-[11px] text-slate-400 truncate font-mono-nums">
+              @{currentUser.username} · {roleDisplayLabel}
+            </div>
+            <div className="text-[11px] text-emerald-400 truncate">
+              Tenant: {activeTenant.id}
+            </div>
+          </div>
+        )}
+
+        {/* Navigation Links */}
+        <nav className="flex-1 p-2.5 space-y-1 overflow-y-auto">
+          {visibleNav.map((item) => {
+            const active = activeSection === item.id;
+            if (item.id === 'reports') {
+              return (
+                <div key={item.id} className="space-y-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (sidebarCollapsed) {
+                        setSidebarCollapsed(false);
+                        setReportsMenuOpen(true);
+                        setActiveSection('reports');
+                        setActiveReportId('hub');
+                      } else {
+                        setReportsMenuOpen((open) => !open);
+                      }
+                    }}
+                    aria-expanded={reportsMenuOpen}
+                    className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
+                      active
+                        ? 'bg-emerald-800 text-white'
+                        : 'text-slate-300 hover:bg-slate-900 hover:text-white'
+                    }`}
+                  >
+                    <span className="flex items-center gap-3 min-w-0">
+                      {item.icon}
+                      {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
+                    </span>
+                    {!sidebarCollapsed &&
+                      (reportsMenuOpen ? (
+                        <ChevronDown className="w-3.5 h-3.5 shrink-0 text-slate-400" />
+                      ) : (
+                        <ChevronRight className="w-3.5 h-3.5 shrink-0 text-slate-400" />
+                      ))}
+                  </button>
+
+                  {!sidebarCollapsed && reportsMenuOpen && (
+                    <div className="ml-4 pl-3 border-l border-slate-800 space-y-0.5 py-0.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveReportId('hub');
+                          setStatementContactId(null);
+                          setActiveSection('reports');
+                          setMobileMenuOpen(false);
+                        }}
+                        className={`w-full text-left px-2.5 py-1.5 rounded text-[11px] font-medium transition-colors truncate ${
+                          active && activeReportId === 'hub'
+                            ? 'bg-slate-800 text-white'
+                            : 'text-slate-400 hover:text-white hover:bg-slate-900'
+                        }`}
+                      >
+                        All Reports (Hub)
+                      </button>
+                      {allowedReportItems.map((rep) => (
+                        <button
+                          key={rep.id}
+                          type="button"
+                          onClick={() => {
+                            setActiveReportId(rep.id);
+                            if (rep.id !== 'statements') setStatementContactId(null);
+                            setActiveSection('reports');
+                            setMobileMenuOpen(false);
+                          }}
+                          className={`w-full text-left px-2.5 py-1.5 rounded text-[11px] font-medium transition-colors truncate ${
+                            active && activeReportId === rep.id
+                              ? 'bg-slate-800 text-white'
+                              : 'text-slate-400 hover:text-white hover:bg-slate-900'
+                          }`}
+                        >
+                          {rep.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            }
+
+            if (item.id === 'users') {
+              return (
+                <div key={item.id} className="space-y-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (sidebarCollapsed) {
+                        setSidebarCollapsed(false);
+                        setUsersMenuOpen(true);
+                        setActiveSection('users');
+                      } else {
+                        setUsersMenuOpen((open) => !open);
+                        setActiveSection('users');
+                      }
+                    }}
+                    aria-expanded={usersMenuOpen}
+                    className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
+                      active
+                        ? 'bg-emerald-800 text-white'
+                        : 'text-slate-300 hover:bg-slate-900 hover:text-white'
+                    }`}
+                  >
+                    <span className="flex items-center gap-3 min-w-0">
+                      {item.icon}
+                      {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
+                    </span>
+                    {!sidebarCollapsed &&
+                      (usersMenuOpen ? (
+                        <ChevronDown className="w-3.5 h-3.5 shrink-0 text-slate-400" />
+                      ) : (
+                        <ChevronRight className="w-3.5 h-3.5 shrink-0 text-slate-400" />
+                      ))}
+                  </button>
+
+                  {!sidebarCollapsed && usersMenuOpen && (
+                    <div className="ml-4 pl-3 border-l border-slate-800 space-y-0.5 py-0.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveSection('users');
+                          setMobileMenuOpen(false);
+                        }}
+                        className={`w-full text-left px-2.5 py-1.5 rounded text-[11px] font-medium transition-colors truncate ${
+                          active
+                            ? 'bg-slate-800 text-white'
+                            : 'text-slate-400 hover:text-white hover:bg-slate-900'
+                        }`}
+                      >
+                        Users ({tenantUsers.length})
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            }
+
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => {
+                  setActiveSection(item.id);
+                  setMobileMenuOpen(false);
+                }}
+                className={`w-full flex items-center gap-3 px-3 py-2 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
+                  active
+                    ? 'bg-emerald-800 text-white'
+                    : 'text-slate-300 hover:bg-slate-900 hover:text-white'
+                }`}
+              >
+                {item.icon}
+                {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
+              </button>
+            );
+          })}
+        </nav>
+
+        <div className="p-3 border-t border-slate-800">
+          <button
+            type="button"
+            onClick={handleSignOut}
+            className="w-full flex items-center gap-3 px-3 py-2 rounded-md text-xs font-medium text-slate-400 hover:text-white hover:bg-slate-900"
+          >
+            <LogOut className="w-4 h-4 shrink-0" />
+            {!sidebarCollapsed && <span>Sign Out</span>}
+          </button>
+        </div>
+      </aside>
+
+      {/* Main Content Viewport */}
+      <div className="flex-1 flex flex-col min-w-0">
+        {impersonatedBy && (
+          <div className="no-print bg-slate-950 text-white px-6 py-2 flex flex-wrap items-center justify-between gap-3 text-xs border-b border-slate-800 shrink-0">
+            <div>
+              Impersonating <span className="font-semibold text-emerald-400">{activeTenant.name}</span> as{' '}
+              <span className="font-mono-nums">@{currentUser.username}</span> (Superadmin: @{impersonatedBy.username})
+            </div>
+            <button
+              type="button"
+              onClick={() => void handleStopImpersonation()}
+              className="inline-flex items-center gap-1.5 px-3 py-1 bg-emerald-700 hover:bg-emerald-600 text-white rounded font-medium"
+            >
+              <Undo2 className="w-3.5 h-3.5" />
+              Return to Superadmin
+            </button>
+          </div>
+        )}
+        {/* Top Bar Contract */}
+        <header className="no-print h-16 bg-white border-b border-slate-200 px-6 flex items-center justify-between gap-8 shrink-0">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen((o) => !o)}
+              className="md:hidden p-1.5 text-slate-600 hover:text-slate-900"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+            <div className="flex items-center gap-2 text-sm truncate">
+              <span className="font-semibold text-slate-900 truncate">{activeTenant.name}</span>
+              <span className="text-slate-300">/</span>
+              <span className="text-slate-600 truncate">{sectionLabel}</span>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-3 shrink-0">
+            {/* Business Unit / Branch Switcher (Scoped to Allowed Branches) */}
+            <div className="hidden sm:flex items-center gap-1.5 text-xs">
+              <Building2 className="w-3.5 h-3.5 text-slate-400" />
+              <select
+                value={activeBranchCode}
+                onChange={(e) => setActiveBranchCode(e.target.value)}
+                className="px-2.5 py-1.5 text-xs font-mono-nums border border-slate-200 rounded-md bg-white text-slate-800"
+              >
+                {allowedUnits.map((bu) => (
+                  <option key={bu.code} value={bu.code}>
+                    {bu.code} — {bu.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {canAccessSection(activeRole, 'invoices', activePermissions) &&
+              activeTenant.enabledModules?.advanceInvoices !== false && (
+              <button
+                type="button"
+                onClick={() => setActiveSection('invoices')}
+                className="px-3.5 py-2 text-xs font-medium bg-emerald-800 text-white rounded-md hover:bg-emerald-900 whitespace-nowrap shrink-0"
+              >
+                + Issue Invoice
+              </button>
+            )}
+          </div>
+        </header>
+
+        <main className="flex-1 p-6 max-w-[1440px] w-full mx-auto space-y-5">
+          {(subscriptionState?.effectiveStatus === 'Trial' ||
+            subscriptionState?.effectiveStatus === 'Waiting Approval') && (
+            <div className="no-print bg-amber-50 border border-amber-200 rounded-lg px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs text-amber-950">
+              <div>
+                <span className="font-semibold">
+                  {subscriptionState.effectiveStatus === 'Waiting Approval'
+                    ? 'Subscription Renewal Pending Approval:'
+                    : `Trial Plan Active (${activeTenant.packageName}):`}
+                </span>{' '}
+                {subscriptionState.effectiveStatus === 'Waiting Approval'
+                  ? 'Your renewal payment is awaiting Platform Superadmin verification.'
+                  : `Trial ends ${activeTenant.trialEndsAt || activeTenant.currentPeriodEnd || 'soon'}. Upgrade anytime under Settings & Plans -> My Subscription.`}
+              </div>
+              {canAccessSection(activeRole, 'settings', activePermissions) && (
+                <button
+                  type="button"
+                  onClick={() => setActiveSection('settings')}
+                  className="px-3 py-1.5 font-semibold bg-amber-900 text-white rounded hover:bg-amber-950 whitespace-nowrap"
+                >
+                  My Subscription
+                </button>
+              )}
+            </div>
+          )}
+          {activeSection === 'dashboard' && (
+            <DashboardView
+              key={activeTenant.id}
+              tenant={activeTenant}
+              invoices={invoices}
+              vouchers={vouchers}
+              bookings={bookings}
+              payments={payments}
+              tripExpenses={tripExpenses}
+              adjustments={adjustments}
+              onOpenInvoices={() => setActiveSection('invoices')}
+              onOpenVouchers={() => setActiveSection('vouchers')}
+              onOpenBookings={() => setActiveSection('bookings')}
+              onOpenStatements={() => {
+                setReportsMenuOpen(true);
+                setActiveReportId('aging');
+                setActiveSection('reports');
+              }}
+              onOpenReports={(rid) => {
+                setReportsMenuOpen(true);
+                setActiveReportId(rid || 'hub');
+                setActiveSection('reports');
+              }}
+              onOpenOverdue={() => setActiveSection('overdue')}
+              onOpenPortalPreview={(inv) => {
+                setPortalInvoiceId(inv.id);
+                setActiveSection('portal');
+              }}
+            />
+          )}
+
+          {activeSection === 'contacts' && (
+            <ContactsWorkspace
+              key={activeTenant.id}
+              tenant={activeTenant}
+              userUid={currentUser.id}
+              contacts={contacts}
+              invoices={invoices}
+              payments={payments}
+              vouchers={vouchers}
+              tripExpenses={tripExpenses}
+              adjustments={adjustments}
+              canDelete={canDelete}
+              onViewStatement={(c) => {
+                setReportsMenuOpen(true);
+                setStatementContactId(c.id);
+                setActiveReportId('statements');
+                setActiveSection('reports');
+              }}
+              onRefresh={refreshBootstrap}
+            />
+          )}
+
+          {activeSection === 'bookings' && (
+            <BookingsWorkspace
+              key={activeTenant.id}
+              tenant={activeTenant}
+              activeBranchCode={activeBranchCode}
+              userUid={currentUser.id}
+              bookings={bookings}
+              bookingRequests={bookingRequests}
+              contacts={contacts}
+              vouchers={vouchers}
+              invoices={invoices}
+              payments={payments}
+              tripExpenses={tripExpenses}
+              adjustments={adjustments}
+              canDelete={canDelete}
+              focusBookingId={focusBookingId}
+              onClearFocus={() => setFocusBookingId(null)}
+              onIssueVoucher={(b) => {
+                setPrefillVoucherBooking(b);
+                setActiveSection('vouchers');
+              }}
+              onIssueInvoice={(b) => {
+                setPrefillInvoiceBooking(b);
+                setActiveSection('invoices');
+              }}
+              onRefresh={refreshBootstrap}
+            />
+          )}
+
+          {activeSection === 'vouchers' && (
+            <VouchersWorkspace
+              key={activeTenant.id}
+              tenant={activeTenant}
+              activeBranchCode={activeBranchCode}
+              userUid={currentUser.id}
+              vouchers={vouchers}
+              invoices={invoices}
+              contacts={contacts}
+              bookings={bookings}
+              prefillBooking={prefillVoucherBooking}
+              onClearPrefill={() => setPrefillVoucherBooking(null)}
+              focusVoucherId={focusVoucherId}
+              onClearFocus={() => setFocusVoucherId(null)}
+              monthlyDocsUsed={monthlyDocsUsed}
+              onNavigatePlans={() => setActiveSection('settings')}
+              onRefresh={refreshBootstrap}
+            />
+          )}
+
+          {activeSection === 'invoices' && (
+            <InvoicesWorkspace
+              key={activeTenant.id}
+              tenant={activeTenant}
+              activeBranchCode={activeBranchCode}
+              userUid={currentUser.id}
+              invoices={invoices}
+              payments={payments}
+              contacts={contacts}
+              bookings={bookings}
+              prefillBooking={prefillInvoiceBooking}
+              onClearPrefill={() => setPrefillInvoiceBooking(null)}
+              focusInvoiceId={focusInvoiceId}
+              onClearFocus={() => setFocusInvoiceId(null)}
+              monthlyDocsUsed={monthlyDocsUsed}
+              onOpenPortalPreview={(inv) => {
+                setPortalInvoiceId(inv.id);
+                setActiveSection('portal');
+              }}
+              onSendReminder={sendOverdueReminder}
+              onNavigatePlans={() => setActiveSection('settings')}
+              onRefresh={refreshBootstrap}
+            />
+          )}
+
+          {activeSection === 'reports' && (
+            <ReportsHubView
+              key={activeTenant.id}
+              tenant={activeTenant}
+              userUid={currentUser.id}
+              userRole={activeRole}
+              contacts={contacts}
+              invoices={invoices}
+              payments={payments}
+              vouchers={vouchers}
+              bookings={bookings}
+              tripExpenses={tripExpenses}
+              adjustments={adjustments}
+              initialReportId={activeReportId}
+              initialContactId={statementContactId}
+              onReportChange={(rid) => {
+                setActiveReportId(rid);
+                setReportsMenuOpen(true);
+              }}
+              onOpenInvoice={(id) => {
+                setFocusInvoiceId(id);
+                setActiveSection('invoices');
+              }}
+              onOpenVoucher={(id) => {
+                setFocusVoucherId(id);
+                setActiveSection('vouchers');
+              }}
+              onOpenBooking={(id) => {
+                setFocusBookingId(id);
+                setActiveSection('bookings');
+              }}
+              onRefresh={refreshBootstrap}
+            />
+          )}
+
+          {activeSection === 'overdue' && (
+            <OverdueNotificationsView
+              key={activeTenant.id}
+              tenant={activeTenant}
+              invoices={invoices}
+              emailLogs={emailLogs}
+              onSendReminder={sendOverdueReminder}
+              onRunBatchReminders={runBatchReminders}
+              onNavigatePlans={() => setActiveSection('settings')}
+            />
+          )}
+
+          {activeSection === 'users' && (
+            <UsersManagementView
+              key={activeTenant.id}
+              tenant={activeTenant}
+              currentUser={currentUser}
+              users={tenantUsers}
+              contacts={contacts}
+              onRefresh={refreshBootstrap}
+            />
+          )}
+
+          {activeSection === 'portal' && (
+            <CustomerPortalView
+              userUid={currentUser.id}
+              userEmail={currentUser.email || ''}
+              tenant={activeTenant}
+              clientContacts={operatorClientContacts}
+              bookings={bookings}
+              invoices={invoices}
+              payments={payments}
+              bookingRequests={bookingRequests}
+              initialTenantId={activeTenant.id}
+              initialInvoiceId={portalInvoiceId}
+              isOperatorPreview={true}
+              onExitPortal={() => setActiveSection('dashboard')}
+              onRefresh={refreshBootstrap}
+            />
+          )}
+
+          {activeSection === 'settings' && (
+            <SubscriptionAndAgencyView
+              key={activeTenant.id}
+              tenant={activeTenant}
+              users={tenantUsers}
+              monthlyDocsUsed={monthlyDocsUsed}
+              subscriptionState={subscriptionState}
+              availablePackages={availablePackages}
+              platformSettings={platformSettings}
+              myTransactions={myTransactions}
+              onOpenUsersManagement={() => {
+                setUsersMenuOpen(true);
+                setActiveSection('users');
+              }}
+              onRefresh={refreshBootstrap}
+            />
+          )}
+        </main>
+      </div>
+    </div>
+  );
+}
+
+export default function App() {
+  return (
+    <ErrorBoundary>
+      <AppShell />
+    </ErrorBoundary>
+  );
+}
