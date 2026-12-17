@@ -45,7 +45,12 @@ export interface ErpDatabase {
   subscriptionInvoices: Record<string, SubscriptionInvoice>;
 }
 
-const DATA_DIR = path.resolve(process.cwd(), '.data');
+const IS_SERVERLESS_RUNTIME = Boolean(
+  process.env.NETLIFY || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.LAMBDA_TASK_ROOT
+);
+const DATA_DIR = IS_SERVERLESS_RUNTIME
+  ? path.join('/tmp', '.data')
+  : path.resolve(process.cwd(), '.data');
 const STORE_PATH = path.join(DATA_DIR, 'erp-store.json');
 const TEMP_PATH = path.join(DATA_DIR, 'erp-store.json.tmp');
 

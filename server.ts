@@ -44,8 +44,9 @@ import {
 } from './server/erpStore.ts';
 import type { ErpDatabase, StoredErpUser } from './server/erpStore.ts';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
+const __filename = typeof import.meta !== 'undefined' && import.meta.url ? fileURLToPath(import.meta.url) : process.cwd();
+const __dirname =
+  typeof import.meta !== 'undefined' && import.meta.url ? path.dirname(__filename) : process.cwd();
 
 interface AuthedRequest extends Request {
   authUser?: StoredErpUser;
@@ -2601,4 +2602,13 @@ async function startServer() {
   });
 }
 
-void startServer();
+const IS_SERVERLESS_RUNTIME = Boolean(
+  process.env.NETLIFY || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.LAMBDA_TASK_ROOT
+);
+
+if (!IS_SERVERLESS_RUNTIME) {
+  void startServer();
+}
+
+export { app };
+export default app;
