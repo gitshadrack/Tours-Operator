@@ -29,6 +29,7 @@ import {
   Trash2,
   XCircle,
 } from 'lucide-react';
+import { PWAInstallButton } from './PWAInstallButton';
 import {
   apiFetchSuperadminOverview,
   apiSuperadminAssignSubscription,
@@ -695,6 +696,7 @@ export const SuperadminConsoleView: React.FC<SuperadminConsoleViewProps> = ({
           </div>
 
           <div className="flex items-center gap-2.5 shrink-0">
+            <PWAInstallButton />
             <button
               type="button"
               onClick={() => void loadOverview()}

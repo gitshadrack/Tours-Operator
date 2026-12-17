@@ -40,7 +40,9 @@ import { DashboardView } from './components/DashboardView';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { InvoicesWorkspace } from './components/InvoicesWorkspace';
 import { LposWorkspace } from './components/LposWorkspace';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import { OverdueNotificationsView } from './components/OverdueNotificationsView';
+import { PWAInstallButton } from './components/PWAInstallButton';
 import { REPORT_MENU_ITEMS, ReportId } from './components/reports/reportTypes';
 import { ReportsHubView } from './components/ReportsHubView';
 import { SubscriptionAndAgencyView } from './components/SubscriptionAndAgencyView';
@@ -508,7 +510,8 @@ function AppShell() {
               {activeTenant.name} — Client Self-Service Portal
             </span>
           </div>
-          <div className="flex items-center gap-4 shrink-0">
+          <div className="flex items-center gap-3 shrink-0">
+            <PWAInstallButton />
             <span className="text-xs text-slate-600 hidden sm:inline">
               {currentUser.displayName} ({currentUser.username})
             </span>
@@ -889,6 +892,7 @@ function AppShell() {
           </div>
 
           <div className="flex items-center gap-3 shrink-0">
+            <PWAInstallButton />
             {/* Live Real-Time FX Ticker */}
             {activeTenant.enabledModules?.multiCurrency !== false && liveFxInfo && (
               <div className="hidden lg:flex items-center gap-2 text-[11px] font-mono-nums text-slate-600 border-r border-slate-200 pr-3">
@@ -1230,6 +1234,7 @@ export default function App() {
   return (
     <ErrorBoundary>
       <AppShell />
+      <OfflineIndicator />
     </ErrorBoundary>
   );
 }

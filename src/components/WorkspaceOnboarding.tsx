@@ -17,6 +17,7 @@ import {
   AuthResponse,
 } from '../api/client';
 import { CurrencyCode, PlatformSettings, SubscriptionPackage, SUBSCRIPTION_PLANS } from '../types';
+import { PWAInstallButton } from './PWAInstallButton';
 
 const REMEMBERED_USERNAME_KEY = 'tour_erp_remembered_username';
 
@@ -632,6 +633,8 @@ export const WorkspaceOnboarding: React.FC<WorkspaceOnboardingProps> = ({
               Register New Business / Tenant
             </button>
           </div>
+
+          <PWAInstallButton variant="card" />
         </div>
       </div>
     </div>
