@@ -3,6 +3,7 @@ import {
   Calendar,
   Car,
   CheckCircle2,
+  ClipboardList,
   Clock,
   DollarSign,
   FileText,
@@ -20,6 +21,7 @@ import {
   BookingStatus,
   calculateNights,
   Contact,
+  convertCurrencyAmount,
   CurrencyCode,
   DEFAULT_DISPATCH,
   DispatchStatus,
@@ -52,6 +54,7 @@ interface BookingsWorkspaceProps {
   onClearFocus?: () => void;
   onIssueVoucher: (booking: Booking) => void;
   onIssueInvoice: (booking: Booking) => void;
+  onIssueLpo?: (booking: Booking) => void;
   onRefresh: () => Promise<void>;
 }
 
@@ -80,6 +83,7 @@ export const BookingsWorkspace: React.FC<BookingsWorkspaceProps> = ({
   onClearFocus,
   onIssueVoucher,
   onIssueInvoice,
+  onIssueLpo,
   onRefresh,
 }) => {
   const [viewMode, setViewMode] = useState<'table' | 'calendar'>('table');
@@ -878,6 +882,16 @@ export const BookingsWorkspace: React.FC<BookingsWorkspaceProps> = ({
                               <FileText className="w-3 h-3" />
                               Voucher
                             </button>
+                            {onIssueLpo && (
+                              <button
+                                type="button"
+                                onClick={() => onIssueLpo(b)}
+                                className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-slate-700 border border-slate-200 rounded hover:bg-slate-50"
+                              >
+                                <ClipboardList className="w-3 h-3" />
+                                LPO
+                              </button>
+                            )}
                             <button
                               type="button"
                               onClick={() => onIssueInvoice(b)}
@@ -1576,11 +1590,15 @@ export const BookingsWorkspace: React.FC<BookingsWorkspaceProps> = ({
                     <select
                       value={expForm.currency}
                       onChange={(e) => {
-                        const c = e.target.value as CurrencyCode;
-                        setExpForm({
-                          ...expForm,
-                          currency: c,
-                          fxRateToBase: getDefaultFxRate(c, tenant.currency),
+                        const nextCur = e.target.value as CurrencyCode;
+                        setExpForm((prev) => {
+                          if (prev.currency === nextCur) return prev;
+                          return {
+                            ...prev,
+                            currency: nextCur,
+                            fxRateToBase: getDefaultFxRate(nextCur, tenant.currency),
+                            amount: convertCurrencyAmount(prev.amount, prev.currency, nextCur),
+                          };
                         });
                       }}
                       className="px-1.5 py-1.5 text-xs font-mono-nums border border-slate-200 rounded bg-white"

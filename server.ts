@@ -348,6 +348,152 @@ app.get('/api/public/platform', (_req: Request, res: Response) => {
   });
 });
 
+interface CachedFxEntry {
+  base: CurrencyCode;
+  rates: Record<CurrencyCode, number>;
+  inverseToBase: Record<CurrencyCode, number>;
+  provider: string;
+  updatedAt: string;
+  isLive: boolean;
+  fetchedAtMs: number;
+}
+
+const fxRateCache = new Map<CurrencyCode, CachedFxEntry>();
+const FX_CACHE_TTL_MS = 15 * 60 * 1000;
+
+function buildFallbackRates(base: CurrencyCode): Record<CurrencyCode, number> {
+  const usdPerUnit: Record<CurrencyCode, number> = {
+    USD: 1,
+    KES: 1 / 129,
+    EUR: 1.08,
+  };
+  const baseUsd = usdPerUnit[base];
+  return {
+    USD: Number((baseUsd / usdPerUnit.USD).toFixed(6)),
+    KES: Number((baseUsd / usdPerUnit.KES).toFixed(6)),
+    EUR: Number((baseUsd / usdPerUnit.EUR).toFixed(6)),
+  };
+}
+
+function buildInverseMap(base: CurrencyCode, rates: Record<CurrencyCode, number>): Record<CurrencyCode, number> {
+  return {
+    USD: base === 'USD' ? 1 : Number((1 / (rates.USD || 1)).toFixed(6)),
+    KES: base === 'KES' ? 1 : Number((1 / (rates.KES || 1)).toFixed(6)),
+    EUR: base === 'EUR' ? 1 : Number((1 / (rates.EUR || 1)).toFixed(6)),
+  };
+}
+
+async function fetchLiveFxEntry(base: CurrencyCode, forceRefresh = false): Promise<CachedFxEntry> {
+  const cached = fxRateCache.get(base);
+  if (!forceRefresh && cached && Date.now() - cached.fetchedAtMs < FX_CACHE_TTL_MS) {
+    return cached;
+  }
+
+  // Primary live provider: ExchangeRate-API Open Access
+  try {
+    const resp = await fetch(`https://open.er-api.com/v6/latest/${encodeURIComponent(base)}`, {
+      signal: AbortSignal.timeout(5000),
+    });
+    if (resp.ok) {
+      const data = (await resp.json()) as {
+        result?: string;
+        time_last_update_utc?: string;
+        rates?: Record<string, number>;
+      };
+      if (data.result === 'success' && data.rates?.USD && data.rates?.KES && data.rates?.EUR) {
+        const rates: Record<CurrencyCode, number> = {
+          USD: base === 'USD' ? 1 : Number(data.rates.USD),
+          KES: base === 'KES' ? 1 : Number(data.rates.KES),
+          EUR: base === 'EUR' ? 1 : Number(data.rates.EUR),
+        };
+        const entry: CachedFxEntry = {
+          base,
+          rates,
+          inverseToBase: buildInverseMap(base, rates),
+          provider: 'open.er-api.com',
+          updatedAt: data.time_last_update_utc || new Date().toISOString(),
+          isLive: true,
+          fetchedAtMs: Date.now(),
+        };
+        fxRateCache.set(base, entry);
+        return entry;
+      }
+    }
+  } catch {
+    // Fall through to secondary provider
+  }
+
+  // Secondary live provider: fawazahmed0 currency-api CDN
+  try {
+    const lower = base.toLowerCase();
+    const resp = await fetch(
+      `https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/${lower}.json`,
+      { signal: AbortSignal.timeout(5000) }
+    );
+    if (resp.ok) {
+      const data = (await resp.json()) as Record<string, unknown>;
+      const map = data[lower] as Record<string, number> | undefined;
+      if (map?.usd && map?.kes && map?.eur) {
+        const rates: Record<CurrencyCode, number> = {
+          USD: base === 'USD' ? 1 : Number(map.usd),
+          KES: base === 'KES' ? 1 : Number(map.kes),
+          EUR: base === 'EUR' ? 1 : Number(map.eur),
+        };
+        const entry: CachedFxEntry = {
+          base,
+          rates,
+          inverseToBase: buildInverseMap(base, rates),
+          provider: 'currency-api (jsdelivr)',
+          updatedAt: typeof data.date === 'string' ? data.date : new Date().toISOString(),
+          isLive: true,
+          fetchedAtMs: Date.now(),
+        };
+        fxRateCache.set(base, entry);
+        return entry;
+      }
+    }
+  } catch {
+    // Fall back to cached or reference fallback
+  }
+
+  if (cached) return cached;
+
+  const fallbackRates = buildFallbackRates(base);
+  return {
+    base,
+    rates: fallbackRates,
+    inverseToBase: buildInverseMap(base, fallbackRates),
+    provider: 'fallback-reference',
+    updatedAt: new Date().toISOString(),
+    isLive: false,
+    fetchedAtMs: Date.now(),
+  };
+}
+
+app.get('/api/fx/rates', requireAuth, async (req: AuthedRequest, res: Response) => {
+  const rawBase = typeof req.query.base === 'string' ? req.query.base.trim().toUpperCase() : '';
+  const base: CurrencyCode =
+    rawBase === 'KES' || rawBase === 'EUR' || rawBase === 'USD'
+      ? rawBase
+      : req.authTenant?.currency || 'USD';
+  const forceRefresh = req.query.refresh === '1' || req.query.refresh === 'true';
+
+  const cachedBefore = fxRateCache.get(base);
+  const wasCachedHit =
+    !forceRefresh && Boolean(cachedBefore && Date.now() - cachedBefore.fetchedAtMs < FX_CACHE_TTL_MS);
+
+  const entry = await fetchLiveFxEntry(base, forceRefresh);
+  res.json({
+    base: entry.base,
+    rates: entry.rates,
+    inverseToBase: entry.inverseToBase,
+    provider: entry.provider,
+    updatedAt: entry.updatedAt,
+    isLive: entry.isLive,
+    cached: wasCachedHit,
+  });
+});
+
 // ---------------------------------------------------------------------------
 // 1. Authentication & Business Tenant Registration
 // ---------------------------------------------------------------------------
@@ -1756,6 +1902,7 @@ app.get('/api/erp/bootstrap', requireAuth, (req: AuthedRequest, res: Response) =
       contacts: [],
       bookings: [],
       bookingRequests: [],
+      lpos: [],
       invoices: [],
       vouchers: [],
       payments: [],
@@ -1826,6 +1973,7 @@ app.get('/api/erp/bootstrap', requireAuth, (req: AuthedRequest, res: Response) =
       contacts: matchedContacts,
       bookings,
       bookingRequests,
+      lpos: [],
       invoices,
       vouchers: [],
       payments,
@@ -1840,6 +1988,7 @@ app.get('/api/erp/bootstrap', requireAuth, (req: AuthedRequest, res: Response) =
   const contacts = Object.values(db.contacts).filter((x) => x.tenantId === tid);
   const bookings = Object.values(db.bookings).filter((x) => x.tenantId === tid);
   const bookingRequests = Object.values(db.bookingRequests).filter((x) => x.tenantId === tid);
+  const lpos = Object.values(db.lpos || {}).filter((x) => x.tenantId === tid);
   const vouchers =
     !tenant.enabledModules || tenant.enabledModules.vouchers
       ? Object.values(db.vouchers).filter((x) => x.tenantId === tid)
@@ -1869,6 +2018,7 @@ app.get('/api/erp/bootstrap', requireAuth, (req: AuthedRequest, res: Response) =
     contacts,
     bookings,
     bookingRequests,
+    lpos,
     invoices,
     vouchers,
     payments,
@@ -2141,6 +2291,7 @@ type CollectionKey =
   | 'contacts'
   | 'bookings'
   | 'bookingRequests'
+  | 'lpos'
   | 'vouchers'
   | 'invoices'
   | 'payments'
@@ -2152,6 +2303,7 @@ const COLLECTION_KEYS: ReadonlySet<CollectionKey> = new Set([
   'contacts',
   'bookings',
   'bookingRequests',
+  'lpos',
   'vouchers',
   'invoices',
   'payments',
@@ -2172,7 +2324,9 @@ function canWriteCollection(user: StoredErpUser, col: CollectionKey, method: 'PO
     case 'bookings':
     case 'bookingRequests':
     case 'tripExpenses':
-      return hasPermission(user, 'bookings');
+      return hasPermission(user, 'bookings') || hasPermission(user, 'lpos');
+    case 'lpos':
+      return hasPermission(user, 'lpos') || hasPermission(user, 'bookings') || hasPermission(user, 'invoices');
     case 'vouchers':
       return hasPermission(user, 'vouchers') || hasPermission(user, 'bookings');
     case 'invoices':
@@ -2265,6 +2419,9 @@ app.post('/api/erp/:collection', requireAuth, (req: AuthedRequest, res: Response
 
   const requestedId = typeof body.id === 'string' && /^[a-zA-Z0-9_-]{3,80}$/.test(body.id) ? body.id : '';
   const docId = requestedId || makeSafeId(col.slice(0, 4));
+  if (!db[col]) {
+    (db as unknown as Record<string, Record<string, unknown>>)[col] = {};
+  }
   const table = db[col] as unknown as Record<string, Record<string, unknown>>;
 
   const record: Record<string, unknown> = {

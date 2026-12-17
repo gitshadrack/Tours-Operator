@@ -10,6 +10,7 @@ export type AppPermission =
   | 'dashboard'
   | 'contacts'
   | 'bookings'
+  | 'lpos'
   | 'vouchers'
   | 'invoices'
   | 'reports'
@@ -419,6 +420,53 @@ export interface Voucher {
   updatedAt?: unknown;
 }
 
+export type LpoCategory = 'supplier_po' | 'client_lpo';
+export type LpoStatus = 'Draft' | 'Pending Approval' | 'Approved' | 'Issued' | 'Fulfilled' | 'Cancelled';
+
+export interface LpoLineItem {
+  description: string;
+  serviceDates?: string;
+  qty: number;
+  unitPrice: number;
+  taxRate: number;
+  amount: number;
+}
+
+export interface LocalPurchaseOrder {
+  id: string;
+  tenantId: string;
+  branchCode: string;
+  lpoNo: string;
+  category: LpoCategory;
+  status: LpoStatus;
+  bookingId: string;
+  bookingRef: string;
+  contactId: string;
+  contactName: string;
+  contactEmail: string;
+  contactPhone: string;
+  contactAddress: string;
+  issueDate: string;
+  requiredDate: string;
+  validUntil: string;
+  paymentTerms: string;
+  currency: CurrencyCode;
+  fxRateToBase: number;
+  lineItems: LpoLineItem[];
+  subtotal: number;
+  taxTotal: number;
+  totalAmount: number;
+  notes: string;
+  termsAndConditions: string;
+  authorizedBy: string;
+  linkedVoucherId?: string;
+  linkedInvoiceId?: string;
+  linkedExpenseId?: string;
+  createdBy: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
 export type PaymentMethod = 'card' | 'mpesa' | 'bank_transfer' | 'cash';
 
 export interface PaymentAllocation {
@@ -625,6 +673,7 @@ export const ALL_PERMISSIONS: Array<{ id: AppPermission; label: string }> = [
   { id: 'dashboard', label: 'Dashboard' },
   { id: 'contacts', label: 'Contacts (Clients & Suppliers)' },
   { id: 'bookings', label: 'Bookings & Dispatch' },
+  { id: 'lpos', label: 'Local Purchase Orders (LPOs)' },
   { id: 'vouchers', label: 'Hotel Vouchers' },
   { id: 'invoices', label: 'Invoices & Payments' },
   { id: 'reports', label: 'Reports & Statements' },
@@ -636,9 +685,9 @@ export const ALL_PERMISSIONS: Array<{ id: AppPermission; label: string }> = [
 
 export const DEFAULT_ROLE_PERMISSIONS: Record<UserRole, AppPermission[]> = {
   superadmin: ['dashboard', 'users', 'settings'],
-  admin: ['dashboard', 'contacts', 'bookings', 'vouchers', 'invoices', 'reports', 'overdue', 'users', 'settings', 'portal'],
-  reservations: ['dashboard', 'contacts', 'bookings', 'vouchers', 'reports', 'portal'],
-  accounts: ['dashboard', 'contacts', 'invoices', 'reports', 'overdue', 'portal'],
+  admin: ['dashboard', 'contacts', 'bookings', 'lpos', 'vouchers', 'invoices', 'reports', 'overdue', 'users', 'settings', 'portal'],
+  reservations: ['dashboard', 'contacts', 'bookings', 'lpos', 'vouchers', 'reports', 'portal'],
+  accounts: ['dashboard', 'contacts', 'lpos', 'invoices', 'reports', 'overdue', 'portal'],
   driver_guide: ['dashboard', 'bookings', 'reports'],
   client: ['portal'],
   custom: ['dashboard', 'bookings'],
@@ -682,15 +731,73 @@ export const DEFAULT_DISPATCH: BookingDispatch = {
   dispatchStatus: 'Unassigned',
 };
 
+export interface LiveFxSnapshot {
+  base: CurrencyCode;
+  rates: Record<CurrencyCode, number>;
+  inverseToBase: Record<CurrencyCode, number>;
+  provider: string;
+  updatedAt: string;
+  isLive: boolean;
+}
+
+let activeLiveFxSnapshot: LiveFxSnapshot | null = null;
+
+export function setLiveFxRates(snapshot: LiveFxSnapshot | null): void {
+  activeLiveFxSnapshot = snapshot;
+}
+
+export function getLiveFxSnapshot(): LiveFxSnapshot | null {
+  return activeLiveFxSnapshot;
+}
+
 export function getDefaultFxRate(docCurrency: CurrencyCode, baseCurrency: CurrencyCode): number {
   if (docCurrency === baseCurrency) return 1;
-  // Approximate default conversion rate: 1 unit of docCurrency = X units of baseCurrency
+
+  if (activeLiveFxSnapshot?.rates) {
+    const snap = activeLiveFxSnapshot;
+    if (snap.base === baseCurrency && snap.inverseToBase?.[docCurrency]) {
+      return Number(snap.inverseToBase[docCurrency].toFixed(6));
+    }
+    const docInSnap = snap.rates[docCurrency];
+    const baseInSnap = snap.rates[baseCurrency];
+    if (docInSnap && baseInSnap) {
+      return Number((baseInSnap / docInSnap).toFixed(6));
+    }
+  }
+
+  // Fallback approximate conversion rate: 1 unit of docCurrency = X units of baseCurrency
   const usdValues: Record<CurrencyCode, number> = {
     USD: 1,
     KES: 1 / 129,
     EUR: 1.08,
   };
   return Number((usdValues[docCurrency] / usdValues[baseCurrency]).toFixed(6));
+}
+
+export function convertCurrencyAmount(
+  amount: number,
+  fromCurrency: CurrencyCode,
+  toCurrency: CurrencyCode
+): number {
+  const num = Number(amount);
+  if (!Number.isFinite(num) || num === 0) return 0;
+  if (fromCurrency === toCurrency) return Number(num.toFixed(2));
+
+  if (activeLiveFxSnapshot?.rates) {
+    const snap = activeLiveFxSnapshot;
+    const fromInSnap = snap.rates[fromCurrency];
+    const toInSnap = snap.rates[toCurrency];
+    if (fromInSnap && toInSnap) {
+      return Number(((num * toInSnap) / fromInSnap).toFixed(2));
+    }
+  }
+
+  const usdValues: Record<CurrencyCode, number> = {
+    USD: 1,
+    KES: 1 / 129,
+    EUR: 1.08,
+  };
+  return Number(((num * usdValues[fromCurrency]) / usdValues[toCurrency]).toFixed(2));
 }
 
 export function calculateNights(checkIn: string, checkOut: string): number {

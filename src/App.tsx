@@ -5,6 +5,7 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ClipboardList,
   CreditCard,
   FileSpreadsheet,
   FileText,
@@ -13,6 +14,7 @@ import {
   MailWarning,
   Menu,
   Receipt,
+  RefreshCw,
   Settings,
   ShieldCheck,
   Undo2,
@@ -20,9 +22,11 @@ import {
 } from 'lucide-react';
 import {
   apiFetchBootstrap,
+  apiFetchLiveFxRates,
   apiSendOverdueEmail,
   apiStopImpersonation,
   AuthResponse,
+  LiveFxRatesResponse,
   setAuthToken,
   SubscriptionStateInfo,
 } from './api/client';
@@ -32,6 +36,7 @@ import { CustomerPortalView } from './components/CustomerPortalView';
 import { DashboardView } from './components/DashboardView';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { InvoicesWorkspace } from './components/InvoicesWorkspace';
+import { LposWorkspace } from './components/LposWorkspace';
 import { OverdueNotificationsView } from './components/OverdueNotificationsView';
 import { REPORT_MENU_ITEMS, ReportId } from './components/reports/reportTypes';
 import { ReportsHubView } from './components/ReportsHubView';
@@ -52,9 +57,11 @@ import {
   formatMoney,
   Invoice,
   LedgerAdjustment,
+  LocalPurchaseOrder,
   Payment,
   PlatformSettings,
   ROLE_LABELS,
+  setLiveFxRates,
   SubscriptionPackage,
   SubscriptionTransaction,
   Tenant,
@@ -68,6 +75,7 @@ type NavSection =
   | 'dashboard'
   | 'contacts'
   | 'bookings'
+  | 'lpos'
   | 'vouchers'
   | 'invoices'
   | 'reports'
@@ -84,6 +92,8 @@ function AppShell() {
   const [availablePackages, setAvailablePackages] = useState<SubscriptionPackage[]>([]);
   const [platformSettings, setPlatformSettings] = useState<PlatformSettings | null>(null);
   const [myTransactions, setMyTransactions] = useState<SubscriptionTransaction[]>([]);
+  const [liveFxInfo, setLiveFxInfo] = useState<LiveFxRatesResponse | null>(null);
+  const [fxRefreshing, setFxRefreshing] = useState(false);
   const [loadingWorkspace, setLoadingWorkspace] = useState(false);
   const [registeringNewBusiness, setRegisteringNewBusiness] = useState(false);
 
@@ -94,6 +104,7 @@ function AppShell() {
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [bookingRequests, setBookingRequests] = useState<BookingRequest[]>([]);
+  const [lpos, setLpos] = useState<LocalPurchaseOrder[]>([]);
   const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [vouchers, setVouchers] = useState<Voucher[]>([]);
   const [payments, setPayments] = useState<Payment[]>([]);
@@ -113,8 +124,12 @@ function AppShell() {
   const [focusInvoiceId, setFocusInvoiceId] = useState<string | null>(null);
   const [focusVoucherId, setFocusVoucherId] = useState<string | null>(null);
   const [focusBookingId, setFocusBookingId] = useState<string | null>(null);
+  const [focusLpoId, setFocusLpoId] = useState<string | null>(null);
   const [prefillVoucherBooking, setPrefillVoucherBooking] = useState<Booking | null>(null);
   const [prefillInvoiceBooking, setPrefillInvoiceBooking] = useState<Booking | null>(null);
+  const [prefillLpoBooking, setPrefillLpoBooking] = useState<Booking | null>(null);
+  const [prefillLpoForVoucher, setPrefillLpoForVoucher] = useState<LocalPurchaseOrder | null>(null);
+  const [prefillLpoForInvoice, setPrefillLpoForInvoice] = useState<LocalPurchaseOrder | null>(null);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -134,6 +149,7 @@ function AppShell() {
     setContacts(data.contacts);
     setBookings(data.bookings);
     setBookingRequests(data.bookingRequests);
+    setLpos(data.lpos || []);
     setInvoices(data.invoices);
     setVouchers(data.vouchers);
     setPayments(data.payments);
@@ -158,6 +174,7 @@ function AppShell() {
         setContacts([]);
         setBookings([]);
         setBookingRequests([]);
+        setLpos([]);
         setInvoices([]);
         setVouchers([]);
         setPayments([]);
@@ -183,6 +200,28 @@ function AppShell() {
     [refreshBootstrap]
   );
 
+  const refreshLiveFx = useCallback(
+    async (baseCur: 'USD' | 'KES' | 'EUR', forceRefresh = false) => {
+      setFxRefreshing(true);
+      try {
+        const res = await apiFetchLiveFxRates(baseCur, forceRefresh);
+        setLiveFxRates(res);
+        setLiveFxInfo(res);
+      } catch {
+        // Keep last live or fallback rate
+      } finally {
+        setFxRefreshing(false);
+      }
+    },
+    []
+  );
+
+  useEffect(() => {
+    if (currentUser) {
+      void refreshLiveFx(activeTenant?.currency || 'USD', false);
+    }
+  }, [currentUser, activeTenant?.id, activeTenant?.currency, refreshLiveFx]);
+
   const handleStopImpersonation = useCallback(async () => {
     const auth = await apiStopImpersonation();
     await handleAuthSuccess(auth);
@@ -190,6 +229,8 @@ function AppShell() {
 
   const handleSignOut = () => {
     setAuthToken(null);
+    setLiveFxRates(null);
+    setLiveFxInfo(null);
     setCurrentUser(null);
     setActiveTenant(null);
     setImpersonatedBy(null);
@@ -200,6 +241,7 @@ function AppShell() {
     setContacts([]);
     setBookings([]);
     setBookingRequests([]);
+    setLpos([]);
     setInvoices([]);
     setVouchers([]);
     setPayments([]);
@@ -258,7 +300,7 @@ function AppShell() {
         !isSectionAllowedByModule(activeSection)
       ) {
         const firstAllowed = (
-          ['dashboard', 'bookings', 'contacts', 'vouchers', 'invoices', 'reports', 'overdue', 'users', 'settings', 'portal'] as NavSection[]
+          ['dashboard', 'bookings', 'contacts', 'lpos', 'vouchers', 'invoices', 'reports', 'overdue', 'users', 'settings', 'portal'] as NavSection[]
         ).find(
           (sec) => canAccessSection(activeRole, sec, activePermissions) && isSectionAllowedByModule(sec)
         );
@@ -447,6 +489,7 @@ function AppShell() {
     { id: 'dashboard', label: 'Dashboard', icon: <LayoutDashboard className="w-4 h-4 shrink-0" /> },
     { id: 'contacts', label: 'Contacts', icon: <Users className="w-4 h-4 shrink-0" /> },
     { id: 'bookings', label: 'Bookings & Dates', icon: <CalendarDays className="w-4 h-4 shrink-0" /> },
+    { id: 'lpos', label: 'LPOs (Purchase Orders)', icon: <ClipboardList className="w-4 h-4 shrink-0" /> },
     { id: 'vouchers', label: 'Hotel Vouchers', icon: <FileText className="w-4 h-4 shrink-0" /> },
     { id: 'invoices', label: 'Invoices', icon: <Receipt className="w-4 h-4 shrink-0" /> },
     { id: 'reports', label: 'Reports & Statements', icon: <FileSpreadsheet className="w-4 h-4 shrink-0" /> },
@@ -489,10 +532,17 @@ function AppShell() {
 
   return (
     <div className="min-h-screen bg-stone-50 flex">
+      {mobileMenuOpen && (
+        <div
+          className="no-print md:hidden fixed inset-0 bg-slate-900/40 z-30"
+          onClick={() => setMobileMenuOpen(false)}
+        />
+      )}
+
       {/* Collapsible Left ERP Sidebar */}
       <aside
         className={`no-print bg-slate-950 text-slate-200 flex flex-col border-r border-slate-900 transition-all shrink-0 ${
-          sidebarCollapsed ? 'w-[68px]' : 'w-64'
+          !mobileMenuOpen && sidebarCollapsed ? 'w-[68px]' : 'w-64'
         } ${mobileMenuOpen ? 'fixed inset-y-0 left-0 z-40' : 'hidden md:flex'}`}
       >
         <div className="h-16 px-4 flex items-center justify-between border-b border-slate-800">
@@ -512,8 +562,11 @@ function AppShell() {
           <button
             type="button"
             onClick={() => setSidebarCollapsed((c) => !c)}
-            className="p-1.5 text-slate-400 hover:text-white rounded hover:bg-slate-800 ml-auto"
-            title="Toggle Sidebar"
+            className={`p-1.5 text-slate-400 hover:text-white rounded hover:bg-slate-800 ${
+              sidebarCollapsed ? 'mx-auto' : 'ml-auto'
+            }`}
+            title={sidebarCollapsed ? 'Expand Sidebar' : 'Collapse Sidebar'}
+            aria-label={sidebarCollapsed ? 'Expand Sidebar' : 'Collapse Sidebar'}
           >
             {sidebarCollapsed ? <ChevronRight className="w-4 h-4" /> : <ChevronLeft className="w-4 h-4" />}
           </button>
@@ -673,6 +726,7 @@ function AppShell() {
               <button
                 key={item.id}
                 type="button"
+                title={sidebarCollapsed ? item.label : undefined}
                 onClick={() => {
                   setActiveSection(item.id);
                   setMobileMenuOpen(false);
@@ -703,7 +757,12 @@ function AppShell() {
       </aside>
 
       {/* Main Content Viewport */}
-      <div className="flex-1 flex flex-col min-w-0">
+      <div
+        className="flex-1 flex flex-col min-w-0"
+        onClick={() => {
+          if (sidebarCollapsed) setSidebarCollapsed(false);
+        }}
+      >
         {impersonatedBy && (
           <div className="no-print bg-slate-950 text-white px-6 py-2 flex flex-wrap items-center justify-between gap-3 text-xs border-b border-slate-800 shrink-0">
             <div>
@@ -725,11 +784,28 @@ function AppShell() {
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
-              onClick={() => setMobileMenuOpen((o) => !o)}
+              onClick={() => {
+                setSidebarCollapsed(false);
+                setMobileMenuOpen((o) => !o);
+              }}
               className="md:hidden p-1.5 text-slate-600 hover:text-slate-900"
             >
               <Menu className="w-5 h-5" />
             </button>
+            {sidebarCollapsed && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setSidebarCollapsed(false);
+                }}
+                className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium border border-slate-200 rounded-md text-slate-700 hover:bg-slate-100 bg-white shrink-0"
+                title="Expand Sidebar"
+              >
+                <ChevronRight className="w-3.5 h-3.5" />
+                <span>Menu</span>
+              </button>
+            )}
             <div className="flex items-center gap-2 text-sm truncate">
               <span className="font-semibold text-slate-900 truncate">{activeTenant.name}</span>
               <span className="text-slate-300">/</span>
@@ -738,6 +814,28 @@ function AppShell() {
           </div>
 
           <div className="flex items-center gap-3 shrink-0">
+            {/* Live Real-Time FX Ticker */}
+            {activeTenant.enabledModules?.multiCurrency !== false && liveFxInfo && (
+              <div className="hidden lg:flex items-center gap-2 text-[11px] font-mono-nums text-slate-600 border-r border-slate-200 pr-3">
+                <span>
+                  {activeTenant.currency === 'USD'
+                    ? `1 USD = ${liveFxInfo.rates.KES.toFixed(2)} KES · 1 EUR = ${liveFxInfo.inverseToBase.EUR.toFixed(3)} USD`
+                    : activeTenant.currency === 'KES'
+                    ? `1 USD = ${liveFxInfo.inverseToBase.USD.toFixed(2)} KES · 1 EUR = ${liveFxInfo.inverseToBase.EUR.toFixed(2)} KES`
+                    : `1 EUR = ${liveFxInfo.rates.USD.toFixed(3)} USD · 1 EUR = ${liveFxInfo.rates.KES.toFixed(2)} KES`}
+                </span>
+                <button
+                  type="button"
+                  disabled={fxRefreshing}
+                  onClick={() => void refreshLiveFx(activeTenant.currency, true)}
+                  title={`Refresh live FX rates (${liveFxInfo.provider} · ${liveFxInfo.updatedAt})`}
+                  className="p-1 text-emerald-800 hover:bg-emerald-50 rounded"
+                >
+                  <RefreshCw className={`w-3 h-3 ${fxRefreshing ? 'animate-spin' : ''}`} />
+                </button>
+              </div>
+            )}
+
             {/* Business Unit / Branch Switcher (Scoped to Allowed Branches) */}
             <div className="hidden sm:flex items-center gap-1.5 text-xs">
               <Building2 className="w-3.5 h-3.5 text-slate-400" />
@@ -870,6 +968,37 @@ function AppShell() {
                 setPrefillInvoiceBooking(b);
                 setActiveSection('invoices');
               }}
+              onIssueLpo={(b) => {
+                setPrefillLpoBooking(b);
+                setActiveSection('lpos');
+              }}
+              onRefresh={refreshBootstrap}
+            />
+          )}
+
+          {activeSection === 'lpos' && (
+            <LposWorkspace
+              key={activeTenant.id}
+              tenant={activeTenant}
+              activeBranchCode={activeBranchCode}
+              userUid={currentUser.id}
+              userDisplayName={currentUser.displayName}
+              lpos={lpos}
+              bookings={bookings}
+              contacts={contacts}
+              canDelete={canDelete}
+              prefillBooking={prefillLpoBooking}
+              onClearPrefill={() => setPrefillLpoBooking(null)}
+              focusLpoId={focusLpoId}
+              onClearFocus={() => setFocusLpoId(null)}
+              onConvertToVoucher={(lpo) => {
+                setPrefillLpoForVoucher(lpo);
+                setActiveSection('vouchers');
+              }}
+              onConvertToInvoice={(lpo) => {
+                setPrefillLpoForInvoice(lpo);
+                setActiveSection('invoices');
+              }}
               onRefresh={refreshBootstrap}
             />
           )}
@@ -886,6 +1015,8 @@ function AppShell() {
               bookings={bookings}
               prefillBooking={prefillVoucherBooking}
               onClearPrefill={() => setPrefillVoucherBooking(null)}
+              prefillLpo={prefillLpoForVoucher}
+              onClearPrefillLpo={() => setPrefillLpoForVoucher(null)}
               focusVoucherId={focusVoucherId}
               onClearFocus={() => setFocusVoucherId(null)}
               monthlyDocsUsed={monthlyDocsUsed}
@@ -906,6 +1037,8 @@ function AppShell() {
               bookings={bookings}
               prefillBooking={prefillInvoiceBooking}
               onClearPrefill={() => setPrefillInvoiceBooking(null)}
+              prefillLpo={prefillLpoForInvoice}
+              onClearPrefillLpo={() => setPrefillLpoForInvoice(null)}
               focusInvoiceId={focusInvoiceId}
               onClearFocus={() => setFocusInvoiceId(null)}
               monthlyDocsUsed={monthlyDocsUsed}

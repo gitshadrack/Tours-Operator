@@ -4,6 +4,7 @@ import { apiCreateDoc, apiDeleteDoc, apiUpdateDoc } from '../api/client';
 import {
   Contact,
   ContactType,
+  convertCurrencyAmount,
   CurrencyCode,
   formatMoney,
   generateSafeId,
@@ -524,7 +525,26 @@ export const ContactsWorkspace: React.FC<ContactsWorkspaceProps> = ({
                 <label className="block text-xs font-medium text-slate-700 mb-1">Primary Currency</label>
                 <select
                   value={form.currency}
-                  onChange={(e) => setForm({ ...form, currency: e.target.value as CurrencyCode })}
+                  onChange={(e) => {
+                    const nextCur = e.target.value as CurrencyCode;
+                    setForm((prev) => {
+                      if (prev.currency === nextCur) return prev;
+                      const prevCur = prev.currency;
+                      return {
+                        ...prev,
+                        currency: nextCur,
+                        openingBalance: convertCurrencyAmount(prev.openingBalance, prevCur, nextCur),
+                        creditLimit: convertCurrencyAmount(prev.creditLimit, prevCur, nextCur),
+                        supplierRates: {
+                          ...prev.supplierRates,
+                          singleRate: convertCurrencyAmount(prev.supplierRates.singleRate, prevCur, nextCur),
+                          twinRate: convertCurrencyAmount(prev.supplierRates.twinRate, prevCur, nextCur),
+                          doubleRate: convertCurrencyAmount(prev.supplierRates.doubleRate, prevCur, nextCur),
+                          tripleRate: convertCurrencyAmount(prev.supplierRates.tripleRate, prevCur, nextCur),
+                        },
+                      };
+                    });
+                  }}
                   className="w-full px-3 py-2 text-sm border border-slate-200 rounded-md bg-white"
                 >
                   <option value="USD">USD</option>

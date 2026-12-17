@@ -5,6 +5,7 @@ import {
   formatMoney,
   Invoice,
   LedgerEntry,
+  LocalPurchaseOrder,
   Tenant,
   Voucher,
   VoucherCopyEdition,
@@ -492,4 +493,154 @@ export async function exportStatementToPdf(
   doc.text(`Closing Balance (${currency}): ${formatMoney(closing, currency)}`, right, y, { align: 'right' });
 
   doc.save(`Statement_${contact.name.replace(/[^a-zA-Z0-9]/g, '_')}.pdf`);
+}
+
+export async function exportLpoToPdf(lpo: LocalPurchaseOrder, tenant: Tenant): Promise<void> {
+  const doc = new jsPDF({ unit: 'mm', format: 'a4' });
+  const logoData = await loadImageAsDataUrl(LOGO_ASSET_PATH);
+
+  const pageWidth = 210;
+  const left = 18;
+  const right = pageWidth - 18;
+
+  if (logoData) {
+    doc.addImage(logoData, 'JPEG', left, 14, 22, 22);
+  }
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(18);
+  doc.setTextColor(15, 23, 42);
+  doc.text(tenant.name || 'Tour Operator ERP', 46, 22);
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9);
+  doc.setTextColor(71, 85, 105);
+  doc.text(`${tenant.poBoxAddress || '-'} · Tel: ${tenant.phone || '-'}`, 46, 28);
+  doc.text(`Email: ${tenant.email || '-'} · Tax PIN: ${tenant.taxPin || '-'}`, 46, 33);
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(14);
+  doc.setTextColor(6, 95, 70);
+  doc.text(
+    lpo.category === 'client_lpo' ? 'CLIENT LPO RECORD' : 'LOCAL PURCHASE ORDER',
+    right,
+    22,
+    { align: 'right' }
+  );
+  doc.setFontSize(11);
+  doc.setTextColor(15, 23, 42);
+  doc.text(`LPO No: ${lpo.lpoNo}`, right, 28.5, { align: 'right' });
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9);
+  doc.text(`Status: ${lpo.status} · Unit: ${lpo.branchCode || 'ATS'}`, right, 33.5, { align: 'right' });
+
+  doc.setDrawColor(203, 213, 225);
+  doc.line(left, 40, right, 40);
+
+  let y = 48;
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(10);
+  doc.setTextColor(15, 23, 42);
+  doc.text(lpo.category === 'client_lpo' ? 'Client / Issuing Organization:' : 'Vendor / Supplier:', left, y);
+  doc.text('Order & Delivery Details:', 115, y);
+
+  y += 5.5;
+  doc.setFont('helvetica', 'bold');
+  doc.text(lpo.contactName || '-', left, y);
+  doc.setFont('helvetica', 'normal');
+  doc.text(`Issue Date: ${lpo.issueDate || '-'}`, 115, y);
+
+  y += 5;
+  doc.setFontSize(9);
+  doc.text(`Email: ${lpo.contactEmail || '-'}`, left, y);
+  doc.text(`Required / Service Date: ${lpo.requiredDate || '-'}`, 115, y);
+
+  y += 5;
+  doc.text(`Phone: ${lpo.contactPhone || '-'}`, left, y);
+  doc.text(`Valid Until: ${lpo.validUntil || '-'}`, 115, y);
+
+  y += 5;
+  const addrLines = doc.splitTextToSize(lpo.contactAddress || '-', 88);
+  doc.text(addrLines, left, y);
+  doc.text(`Booking Ref: ${lpo.bookingRef || '-'}`, 115, y);
+  doc.text(`Payment Terms: ${lpo.paymentTerms || '-'}`, 115, y + 5);
+
+  y += Math.max(12, addrLines.length * 4.5 + 4);
+
+  // Table header
+  doc.setFillColor(241, 245, 249);
+  doc.rect(left, y, right - left, 8, 'F');
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9);
+  doc.setTextColor(15, 23, 42);
+  doc.text('#', left + 2, y + 5.5);
+  doc.text('Item / Service Description', left + 10, y + 5.5);
+  doc.text('Qty', 124, y + 5.5, { align: 'right' });
+  doc.text('Unit Rate', 148, y + 5.5, { align: 'right' });
+  doc.text('Tax %', 164, y + 5.5, { align: 'right' });
+  doc.text('Line Total', right - 2, y + 5.5, { align: 'right' });
+  y += 8;
+
+  doc.setFont('helvetica', 'normal');
+  lpo.lineItems.forEach((item, idx) => {
+    const descText = item.serviceDates ? `${item.description} (${item.serviceDates})` : item.description;
+    const wrapped = doc.splitTextToSize(descText || '-', 95);
+    const rowHeight = Math.max(8, wrapped.length * 4.5 + 3);
+    if (y + rowHeight > 255) {
+      doc.addPage();
+      y = 20;
+    }
+    doc.text(String(idx + 1), left + 2, y + 5);
+    doc.text(wrapped, left + 10, y + 5);
+    doc.text(String(item.qty), 124, y + 5, { align: 'right' });
+    doc.text(formatMoney(item.unitPrice, lpo.currency), 148, y + 5, { align: 'right' });
+    doc.text(`${item.taxRate || 0}%`, 164, y + 5, { align: 'right' });
+    doc.text(formatMoney(item.amount, lpo.currency), right - 2, y + 5, { align: 'right' });
+
+    doc.setDrawColor(226, 232, 240);
+    doc.line(left, y + rowHeight, right, y + rowHeight);
+    y += rowHeight;
+  });
+
+  y += 6;
+  doc.setFontSize(9.5);
+  doc.text(`Subtotal:`, 148, y, { align: 'right' });
+  doc.text(formatMoney(lpo.subtotal, lpo.currency), right - 2, y, { align: 'right' });
+  y += 5.5;
+  doc.text(`Tax Total:`, 148, y, { align: 'right' });
+  doc.text(formatMoney(lpo.taxTotal, lpo.currency), right - 2, y, { align: 'right' });
+  y += 6.5;
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(11);
+  doc.text(`Total LPO Value (${lpo.currency}):`, 148, y, { align: 'right' });
+  doc.text(formatMoney(lpo.totalAmount, lpo.currency), right - 2, y, { align: 'right' });
+
+  if (lpo.notes || lpo.termsAndConditions) {
+    y += 12;
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(9.5);
+    doc.text('Instructions & Terms:', left, y);
+    y += 5;
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8.5);
+    const noteText = [lpo.notes, lpo.termsAndConditions].filter(Boolean).join('\n');
+    const noteLines = doc.splitTextToSize(noteText, right - left);
+    doc.text(noteLines, left, y);
+    y += noteLines.length * 4.5 + 8;
+  } else {
+    y += 14;
+  }
+
+  if (y > 260) {
+    doc.addPage();
+    y = 30;
+  }
+  doc.setDrawColor(148, 163, 184);
+  doc.line(left, y + 10, left + 65, y + 10);
+  doc.line(right - 65, y + 10, right, y + 10);
+  doc.setFontSize(8.5);
+  doc.text(`Authorized By: ${lpo.authorizedBy || 'Procurement Desk'}`, left, y + 15);
+  doc.text('Vendor / Supplier Acceptance & Stamp', right - 65, y + 15);
+
+  doc.save(`${lpo.lpoNo.replace(/[^a-zA-Z0-9_-]/g, '_')}.pdf`);
 }

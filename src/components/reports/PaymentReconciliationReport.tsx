@@ -14,6 +14,7 @@ import {
   AdjustmentType,
   Booking,
   Contact,
+  convertCurrencyAmount,
   CurrencyCode,
   formatMoney,
   generateSafeId,
@@ -529,11 +530,15 @@ export const PaymentReconciliationReport: React.FC<PaymentReconciliationReportPr
                 <select
                   value={adjForm.currency}
                   onChange={(e) => {
-                    const c = e.target.value as CurrencyCode;
-                    setAdjForm({
-                      ...adjForm,
-                      currency: c,
-                      fxRateToBase: getDefaultFxRate(c, tenant.currency),
+                    const nextCur = e.target.value as CurrencyCode;
+                    setAdjForm((prev) => {
+                      if (prev.currency === nextCur) return prev;
+                      return {
+                        ...prev,
+                        currency: nextCur,
+                        fxRateToBase: getDefaultFxRate(nextCur, tenant.currency),
+                        amount: convertCurrencyAmount(prev.amount, prev.currency, nextCur),
+                      };
                     });
                   }}
                   className="px-2 py-1.5 text-xs font-mono-nums border border-slate-200 rounded-md bg-white"

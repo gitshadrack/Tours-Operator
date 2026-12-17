@@ -9,14 +9,22 @@ import {
   ExternalLink,
   Mail,
   Plus,
+  RefreshCw,
   Search,
   Trash2,
 } from 'lucide-react';
-import { apiAllocatePayment, apiCreateDoc, apiDeleteDoc, apiUpdateDoc } from '../api/client';
+import {
+  apiAllocatePayment,
+  apiCreateDoc,
+  apiDeleteDoc,
+  apiFetchLiveFxRates,
+  apiUpdateDoc,
+} from '../api/client';
 import {
   Booking,
   computeEffectiveStatus,
   Contact,
+  convertCurrencyAmount,
   CurrencyCode,
   FIELD_LIMITS,
   formatMoney,
@@ -26,9 +34,11 @@ import {
   InvoiceLineItem,
   InvoiceStatus,
   InvoiceType,
+  LocalPurchaseOrder,
   Payment,
   PaymentAllocation,
   PaymentMethod,
+  setLiveFxRates,
   Tenant,
 } from '../types';
 import { exportInvoiceToPdf } from '../utils/pdfExport';
@@ -44,6 +54,8 @@ interface InvoicesWorkspaceProps {
   bookings: Booking[];
   prefillBooking?: Booking | null;
   onClearPrefill?: () => void;
+  prefillLpo?: LocalPurchaseOrder | null;
+  onClearPrefillLpo?: () => void;
   focusInvoiceId?: string | null;
   onClearFocus?: () => void;
   monthlyDocsUsed: number;
@@ -70,6 +82,8 @@ export const InvoicesWorkspace: React.FC<InvoicesWorkspaceProps> = ({
   bookings,
   prefillBooking,
   onClearPrefill,
+  prefillLpo,
+  onClearPrefillLpo,
   focusInvoiceId,
   onClearFocus,
   monthlyDocsUsed,
@@ -82,6 +96,7 @@ export const InvoicesWorkspace: React.FC<InvoicesWorkspaceProps> = ({
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | InvoiceStatus>('all');
   const [saving, setSaving] = useState(false);
+  const [syncingFx, setSyncingFx] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -185,6 +200,41 @@ export const InvoicesWorkspace: React.FC<InvoicesWorkspaceProps> = ({
   }, [prefillBooking, activeBranchCode, clientContacts, invoices.length, tenant.currency, onClearPrefill]);
 
   useEffect(() => {
+    if (!prefillLpo) return;
+    const cur = prefillLpo.currency || tenant.currency;
+    setSelectedId('new');
+    setForm({
+      branchCode: prefillLpo.branchCode || activeBranchCode || 'ATS',
+      invoiceType: 'Advance',
+      bookingId: prefillLpo.bookingId || '',
+      clientId: prefillLpo.contactId || '',
+      invoiceNo: `INV-${2091 + invoices.length}`,
+      issueDate: new Date().toISOString().slice(0, 10),
+      dueDate: prefillLpo.validUntil || new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10),
+      lpoNo: prefillLpo.lpoNo,
+      customerName: prefillLpo.contactName,
+      customerEmail: prefillLpo.contactEmail,
+      customerAddress: prefillLpo.contactAddress,
+      currency: cur,
+      fxRateToBase: prefillLpo.fxRateToBase || getDefaultFxRate(cur, tenant.currency),
+      serviceRenderedSummary:
+        prefillLpo.notes ||
+        `Services authorized under ${prefillLpo.lpoNo}${prefillLpo.bookingRef ? ` (${prefillLpo.bookingRef})` : ''}`,
+      lineItems:
+        prefillLpo.lineItems.length > 0
+          ? prefillLpo.lineItems.map((l) => ({
+              description: l.description,
+              qty: l.qty,
+              rate: l.unitPrice,
+              amount: l.amount,
+            }))
+          : [{ ...EMPTY_LINE }],
+      paidAmount: 0,
+    });
+    onClearPrefillLpo?.();
+  }, [prefillLpo, activeBranchCode, invoices.length, tenant.currency, onClearPrefillLpo]);
+
+  useEffect(() => {
     if (!focusInvoiceId) return;
     const found = invoices.find((inv) => inv.id === focusInvoiceId);
     if (found) {
@@ -212,15 +262,34 @@ export const InvoicesWorkspace: React.FC<InvoicesWorkspaceProps> = ({
       setForm((prev) => ({ ...prev, clientId: '' }));
       return;
     }
-    setForm((prev) => ({
-      ...prev,
-      clientId: found.id,
-      customerName: found.name,
-      customerEmail: found.email,
-      customerAddress: found.address,
-      currency: found.currency,
-      fxRateToBase: getDefaultFxRate(found.currency, tenant.currency),
-    }));
+    setForm((prev) => {
+      const nextCur = found.currency;
+      const convertedItems =
+        prev.currency !== nextCur
+          ? prev.lineItems.map((item) => {
+              const nextRate = convertCurrencyAmount(item.rate, prev.currency, nextCur);
+              return {
+                ...item,
+                rate: nextRate,
+                amount: Number(((Number(item.qty) || 0) * nextRate).toFixed(2)),
+              };
+            })
+          : prev.lineItems;
+      return {
+        ...prev,
+        clientId: found.id,
+        customerName: found.name,
+        customerEmail: found.email,
+        customerAddress: found.address,
+        currency: nextCur,
+        fxRateToBase: getDefaultFxRate(nextCur, tenant.currency),
+        lineItems: convertedItems,
+        paidAmount:
+          prev.currency !== nextCur
+            ? convertCurrencyAmount(prev.paidAmount, prev.currency, nextCur)
+            : prev.paidAmount,
+      };
+    });
   };
 
   const handleSelectBooking = (bookingId: string) => {
@@ -797,10 +866,24 @@ export const InvoicesWorkspace: React.FC<InvoicesWorkspaceProps> = ({
                 value={form.currency}
                 onChange={(e) => {
                   const nextCur = e.target.value as CurrencyCode;
-                  setForm({
-                    ...form,
-                    currency: nextCur,
-                    fxRateToBase: getDefaultFxRate(nextCur, tenant.currency),
+                  setForm((prev) => {
+                    if (prev.currency === nextCur) return prev;
+                    const prevCur = prev.currency;
+                    const convertedItems = prev.lineItems.map((item) => {
+                      const nextRate = convertCurrencyAmount(item.rate, prevCur, nextCur);
+                      return {
+                        ...item,
+                        rate: nextRate,
+                        amount: Number(((Number(item.qty) || 0) * nextRate).toFixed(2)),
+                      };
+                    });
+                    return {
+                      ...prev,
+                      currency: nextCur,
+                      fxRateToBase: getDefaultFxRate(nextCur, tenant.currency),
+                      lineItems: convertedItems,
+                      paidAmount: convertCurrencyAmount(prev.paidAmount, prevCur, nextCur),
+                    };
                   });
                 }}
                 className="text-xs border border-slate-200 rounded px-2 py-1 bg-white font-mono-nums"
@@ -813,18 +896,43 @@ export const InvoicesWorkspace: React.FC<InvoicesWorkspaceProps> = ({
           </div>
 
           {form.currency !== tenant.currency && (
-            <div className="bg-stone-50 border border-slate-200 rounded-md px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs">
+            <div className="bg-stone-50 border border-slate-200 rounded-md px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
               <span className="text-slate-700 font-medium">
                 FX Rate (1 {form.currency} = ? {tenant.currency})
               </span>
-              <input
-                type="number"
-                step="0.000001"
-                min="0.000001"
-                value={form.fxRateToBase}
-                onChange={(e) => setForm({ ...form, fxRateToBase: Number(e.target.value) || 1 })}
-                className="w-28 px-2 py-1 text-xs font-mono-nums border border-slate-200 rounded bg-white text-right"
-              />
+              <div className="flex items-center gap-2">
+                <input
+                  type="number"
+                  step="0.000001"
+                  min="0.000001"
+                  value={form.fxRateToBase}
+                  onChange={(e) => setForm({ ...form, fxRateToBase: Number(e.target.value) || 1 })}
+                  className="w-28 px-2 py-1 text-xs font-mono-nums border border-slate-200 rounded bg-white text-right"
+                />
+                <button
+                  type="button"
+                  disabled={syncingFx}
+                  onClick={async () => {
+                    setSyncingFx(true);
+                    try {
+                      const res = await apiFetchLiveFxRates(tenant.currency, true);
+                      setLiveFxRates(res);
+                      setForm((prev) => ({
+                        ...prev,
+                        fxRateToBase: getDefaultFxRate(prev.currency, tenant.currency),
+                      }));
+                    } catch {
+                      // Keep existing FX rate if offline
+                    } finally {
+                      setSyncingFx(false);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium border border-slate-200 rounded bg-white text-emerald-800 hover:bg-emerald-50"
+                >
+                  <RefreshCw className={`w-3 h-3 ${syncingFx ? 'animate-spin' : ''}`} />
+                  Live Rate
+                </button>
+              </div>
             </div>
           )}
 
@@ -1142,7 +1250,7 @@ export const InvoicesWorkspace: React.FC<InvoicesWorkspaceProps> = ({
             </div>
 
             {payModalAnchor.currency !== tenant.currency && (
-              <div className="bg-stone-50 border border-slate-200 rounded-md px-3.5 py-2.5 flex items-center justify-between text-xs">
+              <div className="bg-stone-50 border border-slate-200 rounded-md px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
                 <div>
                   <div className="font-medium text-slate-800">
                     Payment FX Rate (1 {payModalAnchor.currency} → {tenant.currency})
@@ -1151,14 +1259,39 @@ export const InvoicesWorkspace: React.FC<InvoicesWorkspaceProps> = ({
                     Invoice booked at {payModalAnchor.fxRateToBase || getDefaultFxRate(payModalAnchor.currency, tenant.currency)}
                   </div>
                 </div>
-                <input
-                  type="number"
-                  step="0.000001"
-                  min="0.000001"
-                  value={payForm.fxRateToBase}
-                  onChange={(e) => setPayForm({ ...payForm, fxRateToBase: Number(e.target.value) || 1 })}
-                  className="w-28 px-2 py-1 text-xs font-mono-nums border border-slate-200 rounded bg-white text-right"
-                />
+                <div className="flex items-center gap-2">
+                  <input
+                    type="number"
+                    step="0.000001"
+                    min="0.000001"
+                    value={payForm.fxRateToBase}
+                    onChange={(e) => setPayForm({ ...payForm, fxRateToBase: Number(e.target.value) || 1 })}
+                    className="w-28 px-2 py-1 text-xs font-mono-nums border border-slate-200 rounded bg-white text-right"
+                  />
+                  <button
+                    type="button"
+                    disabled={syncingFx}
+                    onClick={async () => {
+                      setSyncingFx(true);
+                      try {
+                        const res = await apiFetchLiveFxRates(tenant.currency, true);
+                        setLiveFxRates(res);
+                        setPayForm((prev) => ({
+                          ...prev,
+                          fxRateToBase: getDefaultFxRate(payModalAnchor.currency, tenant.currency),
+                        }));
+                      } catch {
+                        // Keep existing FX rate if offline
+                      } finally {
+                        setSyncingFx(false);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium border border-slate-200 rounded bg-white text-emerald-800 hover:bg-emerald-50"
+                  >
+                    <RefreshCw className={`w-3 h-3 ${syncingFx ? 'animate-spin' : ''}`} />
+                    Live Spot
+                  </button>
+                </div>
               </div>
             )}
 

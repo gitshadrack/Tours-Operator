@@ -1,18 +1,21 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { CheckCircle2, Clock, Copy, Download, Layers, Plus, Search, Trash2 } from 'lucide-react';
-import { apiCreateDoc, apiDeleteDoc, apiUpdateDoc } from '../api/client';
+import { CheckCircle2, Clock, Copy, Download, Layers, Plus, RefreshCw, Search, Trash2 } from 'lucide-react';
+import { apiCreateDoc, apiDeleteDoc, apiFetchLiveFxRates, apiUpdateDoc } from '../api/client';
 import {
   AmendmentHistoryEntry,
   Booking,
   calculateNights,
   Contact,
+  convertCurrencyAmount,
   CurrencyCode,
   FIELD_LIMITS,
   formatMoney,
   generateSafeId,
   getDefaultFxRate,
   Invoice,
+  LocalPurchaseOrder,
   MealPlan,
+  setLiveFxRates,
   Tenant,
   Voucher,
   VoucherAction,
@@ -32,6 +35,8 @@ interface VouchersWorkspaceProps {
   bookings: Booking[];
   prefillBooking?: Booking | null;
   onClearPrefill?: () => void;
+  prefillLpo?: LocalPurchaseOrder | null;
+  onClearPrefillLpo?: () => void;
   focusVoucherId?: string | null;
   onClearFocus?: () => void;
   monthlyDocsUsed: number;
@@ -49,6 +54,8 @@ export const VouchersWorkspace: React.FC<VouchersWorkspaceProps> = ({
   bookings,
   prefillBooking,
   onClearPrefill,
+  prefillLpo,
+  onClearPrefillLpo,
   focusVoucherId,
   onClearFocus,
   monthlyDocsUsed,
@@ -59,6 +66,7 @@ export const VouchersWorkspace: React.FC<VouchersWorkspaceProps> = ({
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | VoucherRequestStatus>('all');
   const [saving, setSaving] = useState(false);
+  const [syncingFx, setSyncingFx] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [copiedSummary, setCopiedSummary] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
@@ -184,6 +192,37 @@ export const VouchersWorkspace: React.FC<VouchersWorkspaceProps> = ({
   }, [prefillBooking, activeBranchCode, onClearPrefill]);
 
   useEffect(() => {
+    if (!prefillLpo) return;
+    const linkedBk = bookings.find((b) => b.id === prefillLpo.bookingId);
+    const nights = linkedBk ? calculateNights(linkedBk.startDate, linkedBk.endDate) : 0;
+    setSelectedId('new');
+    setForm((prev) => ({
+      ...buildInitialForm(null),
+      branchCode: prefillLpo.branchCode || activeBranchCode || 'ATS',
+      unit: prefillLpo.branchCode || activeBranchCode || 'ATS',
+      bookingId: prefillLpo.bookingId || '',
+      supplierId: prefillLpo.contactId || '',
+      toRecipient: [prefillLpo.contactName, prefillLpo.contactAddress].filter(Boolean).join('\n'),
+      ats: prefillLpo.bookingRef || prefillLpo.lpoNo,
+      favourOf: linkedBk?.favourOf || '',
+      dateRequiredIn: linkedBk?.startDate || prefillLpo.requiredDate || '',
+      dateRequiredOut: linkedBk?.endDate || prefillLpo.validUntil || '',
+      datesLabel:
+        nights > 0 && linkedBk
+          ? `${nights} Nights (${linkedBk.startDate} - ${linkedBk.endDate})`
+          : prev.datesLabel,
+      supplierCost: prefillLpo.totalAmount || 0,
+      supplierCurrency: prefillLpo.currency || tenant.currency,
+      fxRateToBase: prefillLpo.fxRateToBase || 1,
+      confirmationRef: `LPO ${prefillLpo.lpoNo}`,
+      specialRequirements:
+        prefillLpo.notes ||
+        `Issued against ${prefillLpo.lpoNo}: ${prefillLpo.lineItems.map((l) => l.description).join('; ')}`,
+    }));
+    onClearPrefillLpo?.();
+  }, [prefillLpo, bookings, activeBranchCode, tenant.currency, onClearPrefillLpo]);
+
+  useEffect(() => {
     if (!focusVoucherId) return;
     const found = vouchers.find((v) => v.id === focusVoucherId);
     if (found) {
@@ -243,7 +282,11 @@ export const VouchersWorkspace: React.FC<VouchersWorkspaceProps> = ({
         fxRateToBase: getDefaultFxRate(sup.currency, tenant.currency),
         mealPlan: rates ? rates.defaultMealPlan : prev.mealPlan,
         chargeAloha: rates ? rates.defaultBillingMode === 'charge_company' : prev.chargeAloha,
-        supplierCost: suggestedCost > 0 ? suggestedCost : prev.supplierCost,
+        supplierCost:
+          suggestedCost > 0
+            ? suggestedCost
+            : convertCurrencyAmount(prev.supplierCost, prev.supplierCurrency, sup.currency),
+        supplierPaidAmount: convertCurrencyAmount(prev.supplierPaidAmount, prev.supplierCurrency, sup.currency),
       };
     });
   };
@@ -957,11 +1000,17 @@ export const VouchersWorkspace: React.FC<VouchersWorkspaceProps> = ({
                 <select
                   value={form.supplierCurrency}
                   onChange={(e) => {
-                    const cur = e.target.value as CurrencyCode;
-                    setForm({
-                      ...form,
-                      supplierCurrency: cur,
-                      fxRateToBase: getDefaultFxRate(cur, tenant.currency),
+                    const nextCur = e.target.value as CurrencyCode;
+                    setForm((prev) => {
+                      if (prev.supplierCurrency === nextCur) return prev;
+                      const prevCur = prev.supplierCurrency;
+                      return {
+                        ...prev,
+                        supplierCurrency: nextCur,
+                        fxRateToBase: getDefaultFxRate(nextCur, tenant.currency),
+                        supplierCost: convertCurrencyAmount(prev.supplierCost, prevCur, nextCur),
+                        supplierPaidAmount: convertCurrencyAmount(prev.supplierPaidAmount, prevCur, nextCur),
+                      };
                     });
                   }}
                   className="w-full px-2 py-1.5 text-xs font-mono-nums border border-slate-200 rounded bg-white"
@@ -983,6 +1032,46 @@ export const VouchersWorkspace: React.FC<VouchersWorkspaceProps> = ({
                 />
               </div>
             </div>
+            {form.supplierCurrency !== tenant.currency && (
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200 text-xs">
+                <span className="text-slate-600">
+                  FX Rate (1 {form.supplierCurrency} = ? {tenant.currency})
+                </span>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="number"
+                    step="0.000001"
+                    min="0.000001"
+                    value={form.fxRateToBase}
+                    onChange={(e) => setForm({ ...form, fxRateToBase: Number(e.target.value) || 1 })}
+                    className="w-28 px-2 py-1 text-xs font-mono-nums border border-slate-200 rounded bg-white text-right"
+                  />
+                  <button
+                    type="button"
+                    disabled={syncingFx}
+                    onClick={async () => {
+                      setSyncingFx(true);
+                      try {
+                        const res = await apiFetchLiveFxRates(tenant.currency, true);
+                        setLiveFxRates(res);
+                        setForm((prev) => ({
+                          ...prev,
+                          fxRateToBase: getDefaultFxRate(prev.supplierCurrency, tenant.currency),
+                        }));
+                      } catch {
+                        // Keep existing FX rate if offline
+                      } finally {
+                        setSyncingFx(false);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium border border-slate-200 rounded bg-white text-emerald-800 hover:bg-emerald-50"
+                  >
+                    <RefreshCw className={`w-3 h-3 ${syncingFx ? 'animate-spin' : ''}`} />
+                    Live Rate
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
           <div className="space-y-2 pt-1">

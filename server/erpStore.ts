@@ -10,6 +10,7 @@ import type {
   ErpUser,
   Invoice,
   LedgerAdjustment,
+  LocalPurchaseOrder,
   PackageModules,
   Payment,
   PlatformSettings,
@@ -35,6 +36,7 @@ export interface ErpDatabase {
   contacts: Record<string, Contact>;
   bookings: Record<string, Booking>;
   bookingRequests: Record<string, BookingRequest>;
+  lpos: Record<string, LocalPurchaseOrder>;
   vouchers: Record<string, Voucher>;
   invoices: Record<string, Invoice>;
   payments: Record<string, Payment>;
@@ -739,6 +741,109 @@ export function seedSampleTenantData(
     createdAt: nowIso,
     updatedAt: nowIso,
   };
+
+  const lpoSupplierId = `lpo_sup_${bkNum}_${tenantId}`;
+  const lpoClientId = `lpo_cli_${bkNum}_${tenantId}`;
+  db.lpos[lpoSupplierId] = {
+    id: lpoSupplierId,
+    tenantId,
+    branchCode,
+    lpoNo: `LPO-${5000 + Number(bkNum.replace(/\D/g, '') || 1)}`,
+    category: 'supplier_po',
+    status: 'Issued',
+    bookingId,
+    bookingRef: `${branchCode}-BK-${bkNum}`,
+    contactId: supplierId,
+    contactName: 'Sarova Mara Game Camp',
+    contactEmail: 'reservations@sarovahotels.com',
+    contactPhone: '+254 20 2767000',
+    contactAddress: 'Maasai Mara National Reserve, Sekenani Gate',
+    issueDate: addDaysIso(today, -12),
+    requiredDate: upcomingStart,
+    validUntil: upcomingEnd,
+    paymentTerms: '14 Days from Check-In / Invoice Presentation',
+    currency: 'USD',
+    fxRateToBase: 1,
+    lineItems: [
+      {
+        description: `2 Twin Luxury Tents — Full Board (${guestName})`,
+        serviceDates: `${upcomingStart} to ${upcomingEnd}`,
+        qty: 4,
+        unitPrice: 820,
+        taxRate: 0,
+        amount: 3280,
+      },
+    ],
+    subtotal: 3280,
+    taxTotal: 0,
+    totalAmount: 3280,
+    notes: 'Issue official hotel voucher upon final rooming list confirmation.',
+    termsAndConditions: '1. Quote LPO number on all supplier invoices.\n2. Extras payable direct by guests unless specified.',
+    authorizedBy: 'Reservations & Procurement Desk',
+    linkedVoucherId: voucherId,
+    linkedInvoiceId: inv1Id,
+    createdBy: createdByUid,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+
+  db.lpos[lpoClientId] = {
+    id: lpoClientId,
+    tenantId,
+    branchCode,
+    lpoNo: `LPO-${bkNum}`,
+    category: 'client_lpo',
+    status: 'Fulfilled',
+    bookingId,
+    bookingRef: `${branchCode}-BK-${bkNum}`,
+    contactId: clientId,
+    contactName: clientName,
+    contactEmail: demoClientEmail,
+    contactPhone: '+254 722 410 882',
+    contactAddress: 'P.O. Box 44210 - 00100, Westlands, Nairobi',
+    issueDate: addDaysIso(today, -20),
+    requiredDate: upcomingStart,
+    validUntil: upcomingDue,
+    paymentTerms: '50% Advance Deposit, Balance 7 Days Prior',
+    currency: 'USD',
+    fxRateToBase: 1,
+    lineItems: [
+      {
+        description: 'Sarova Mara Game Camp (2 Twin Tents, Full Board x 4 Nights)',
+        serviceDates: `${upcomingStart} to ${upcomingEnd}`,
+        qty: 4,
+        unitPrice: 820,
+        taxRate: 0,
+        amount: 3280,
+      },
+      {
+        description: 'Private 4x4 Safari Landcruiser & Driver-Guide (5 Days)',
+        serviceDates: `${upcomingStart} to ${upcomingEnd}`,
+        qty: 5,
+        unitPrice: 260,
+        taxRate: 0,
+        amount: 1300,
+      },
+      {
+        description: 'Maasai Mara Park Conservation Fees (4 Pax)',
+        serviceDates: upcomingStart,
+        qty: 4,
+        unitPrice: 200,
+        taxRate: 0,
+        amount: 800,
+      },
+    ],
+    subtotal: 5380,
+    taxTotal: 0,
+    totalAmount: 5380,
+    notes: 'Corporate / Partner agency LPO authorizing advance safari billing.',
+    termsAndConditions: 'Billed against Advance Invoice & attached confirmation voucher.',
+    authorizedBy: 'Partner Procurement Office',
+    linkedInvoiceId: inv1Id,
+    createdBy: createdByUid,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
 }
 
 function createInitialDatabase(): ErpDatabase {
@@ -1041,6 +1146,7 @@ function createInitialDatabase(): ErpDatabase {
     contacts: {},
     bookings: {},
     bookingRequests: {},
+    lpos: {},
     vouchers: {},
     invoices: {},
     payments: {},
@@ -1168,6 +1274,10 @@ function ensurePlatformDefaults(db: ErpDatabase): boolean {
   }
   if (!db.subscriptionInvoices) {
     db.subscriptionInvoices = {};
+    changed = true;
+  }
+  if (!db.lpos) {
+    db.lpos = {};
     changed = true;
   }
 

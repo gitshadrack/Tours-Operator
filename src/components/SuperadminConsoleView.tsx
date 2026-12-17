@@ -46,6 +46,7 @@ import {
   AuthResponse,
 } from '../api/client';
 import {
+  convertCurrencyAmount,
   CurrencyCode,
   DEFAULT_PACKAGE_MODULES,
   formatMoney,
@@ -538,10 +539,17 @@ export const SuperadminConsoleView: React.FC<SuperadminConsoleViewProps> = ({
 
   return (
     <div className="min-h-screen bg-stone-50 flex">
+      {mobileMenuOpen && (
+        <div
+          className="md:hidden fixed inset-0 bg-slate-900/40 z-30"
+          onClick={() => setMobileMenuOpen(false)}
+        />
+      )}
+
       {/* Superadmin Dedicated Left Sidebar */}
       <aside
         className={`bg-slate-950 text-slate-200 flex flex-col border-r border-slate-900 transition-all shrink-0 ${
-          sidebarCollapsed ? 'w-[68px]' : 'w-64'
+          !mobileMenuOpen && sidebarCollapsed ? 'w-[68px]' : 'w-64'
         } ${mobileMenuOpen ? 'fixed inset-y-0 left-0 z-40' : 'hidden md:flex'}`}
       >
         <div className="h-16 px-4 flex items-center justify-between border-b border-slate-800">
@@ -563,7 +571,11 @@ export const SuperadminConsoleView: React.FC<SuperadminConsoleViewProps> = ({
           <button
             type="button"
             onClick={() => setSidebarCollapsed((c) => !c)}
-            className="p-1.5 text-slate-400 hover:text-white rounded hover:bg-slate-800 ml-auto"
+            className={`p-1.5 text-slate-400 hover:text-white rounded hover:bg-slate-800 ${
+              sidebarCollapsed ? 'mx-auto' : 'ml-auto'
+            }`}
+            title={sidebarCollapsed ? 'Expand Sidebar' : 'Collapse Sidebar'}
+            aria-label={sidebarCollapsed ? 'Expand Sidebar' : 'Collapse Sidebar'}
           >
             {sidebarCollapsed ? <ChevronRight className="w-4 h-4" /> : <ChevronLeft className="w-4 h-4" />}
           </button>
@@ -593,6 +605,7 @@ export const SuperadminConsoleView: React.FC<SuperadminConsoleViewProps> = ({
               <button
                 key={item.id}
                 type="button"
+                title={sidebarCollapsed ? item.label : undefined}
                 onClick={() => {
                   setSection(item.id);
                   setMobileMenuOpen(false);
@@ -623,16 +636,38 @@ export const SuperadminConsoleView: React.FC<SuperadminConsoleViewProps> = ({
       </aside>
 
       {/* Main Content */}
-      <div className="flex-1 flex flex-col min-w-0">
+      <div
+        className="flex-1 flex flex-col min-w-0"
+        onClick={() => {
+          if (sidebarCollapsed) setSidebarCollapsed(false);
+        }}
+      >
         <header className="h-16 bg-white border-b border-slate-200 px-6 flex items-center justify-between gap-6 shrink-0">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
-              onClick={() => setMobileMenuOpen((o) => !o)}
+              onClick={() => {
+                setSidebarCollapsed(false);
+                setMobileMenuOpen((o) => !o);
+              }}
               className="md:hidden p-1.5 text-slate-600 hover:text-slate-900"
             >
               <Menu className="w-5 h-5" />
             </button>
+            {sidebarCollapsed && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setSidebarCollapsed(false);
+                }}
+                className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium border border-slate-200 rounded-md text-slate-700 hover:bg-slate-100 bg-white shrink-0"
+                title="Expand Sidebar"
+              >
+                <ChevronRight className="w-3.5 h-3.5" />
+                <span>Menu</span>
+              </button>
+            )}
             <div className="flex items-center gap-2 text-sm truncate">
               <span className="font-semibold text-slate-950">Superadmin</span>
               <span className="text-slate-300">/</span>
@@ -1986,7 +2021,17 @@ export const SuperadminConsoleView: React.FC<SuperadminConsoleViewProps> = ({
                 <label className="block text-xs font-medium text-slate-700 mb-1">Currency</label>
                 <select
                   value={pkgForm.currency}
-                  onChange={(e) => setPkgForm({ ...pkgForm, currency: e.target.value as CurrencyCode })}
+                  onChange={(e) => {
+                    const nextCur = e.target.value as CurrencyCode;
+                    setPkgForm((prev) => {
+                      if (prev.currency === nextCur) return prev;
+                      return {
+                        ...prev,
+                        currency: nextCur,
+                        price: convertCurrencyAmount(prev.price, prev.currency, nextCur),
+                      };
+                    });
+                  }}
                   className="w-full px-3 py-2 text-sm border border-slate-200 rounded-md bg-white"
                 >
                   <option value="USD">USD</option>

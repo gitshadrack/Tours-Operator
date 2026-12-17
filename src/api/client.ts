@@ -8,6 +8,7 @@ import type {
   ErpUser,
   Invoice,
   LedgerAdjustment,
+  LocalPurchaseOrder,
   PackageInterval,
   PackageModules,
   Payment,
@@ -85,6 +86,7 @@ export interface BootstrapResponse {
   contacts: Contact[];
   bookings: Booking[];
   bookingRequests: BookingRequest[];
+  lpos: LocalPurchaseOrder[];
   invoices: Invoice[];
   vouchers: Voucher[];
   payments: Payment[];
@@ -164,6 +166,25 @@ export function apiFetchPublicPlatform(): Promise<{
   packages: SubscriptionPackage[];
 }> {
   return apiFetch('/api/public/platform');
+}
+
+export interface LiveFxRatesResponse {
+  base: CurrencyCode;
+  rates: Record<CurrencyCode, number>;
+  inverseToBase: Record<CurrencyCode, number>;
+  provider: string;
+  updatedAt: string;
+  isLive: boolean;
+  cached: boolean;
+}
+
+export function apiFetchLiveFxRates(
+  base: CurrencyCode,
+  refresh = false
+): Promise<LiveFxRatesResponse> {
+  const qs = new URLSearchParams({ base });
+  if (refresh) qs.set('refresh', '1');
+  return apiFetch<LiveFxRatesResponse>(`/api/fx/rates?${qs.toString()}`);
 }
 
 export async function apiLogin(payload: LoginPayload): Promise<AuthResponse> {
