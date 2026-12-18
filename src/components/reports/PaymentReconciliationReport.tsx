@@ -17,6 +17,7 @@ import {
   convertCurrencyAmount,
   CurrencyCode,
   formatMoney,
+  formatPaymentTimestamp,
   generateSafeId,
   getDefaultFxRate,
   Invoice,
@@ -36,6 +37,7 @@ interface PaymentReconciliationReportProps {
   payments: Payment[];
   bookings: Booking[];
   adjustments: LedgerAdjustment[];
+  initialMethodFilter?: 'ALL' | PaymentMethod;
   drilldown: ReportDrilldownHandlers;
   onRefresh?: () => Promise<void>;
 }
@@ -48,17 +50,22 @@ export const PaymentReconciliationReport: React.FC<PaymentReconciliationReportPr
   payments,
   bookings,
   adjustments,
+  initialMethodFilter = 'ALL',
   drilldown,
   onRefresh,
 }) => {
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
   const [contactSearch, setContactSearch] = useState('');
-  const [methodFilter, setMethodFilter] = useState<'ALL' | PaymentMethod>('ALL');
+  const [methodFilter, setMethodFilter] = useState<'ALL' | PaymentMethod>(initialMethodFilter);
   const [currencyFilter, setCurrencyFilter] = useState<'ALL' | CurrencyCode>('ALL');
   const [reconcileFilter, setReconcileFilter] = useState<'ALL' | 'reconciled' | 'unreconciled'>('ALL');
   const [showAdjForm, setShowAdjForm] = useState(false);
   const [exportingPdf, setExportingPdf] = useState(false);
+
+  React.useEffect(() => {
+    setMethodFilter(initialMethodFilter);
+  }, [initialMethodFilter]);
 
   const [adjForm, setAdjForm] = useState({
     contactId: contacts[0]?.id || '',
@@ -92,7 +99,10 @@ export const PaymentReconciliationReport: React.FC<PaymentReconciliationReportPr
         const linkedInv = invoiceMap.get(p.invoiceId);
         const linkedBk = linkedInv?.bookingId ? bookingMap.get(linkedInv.bookingId) : undefined;
         const cur: CurrencyCode = p.currency || linkedInv?.currency || tenant.currency;
-        const pDate = p.paymentDate || '-';
+        const ts = formatPaymentTimestamp(p);
+        const pDate = ts.date;
+        const pTime = ts.time;
+        const pTimestamp = ts.label;
         const fx = p.fxRateToBase || getDefaultFxRate(cur, tenant.currency);
         const receiptOrRef = p.receiptNo ? `${p.receiptNo} (${p.reference})` : p.reference;
         const linkedDocLabel = linkedBk
@@ -104,6 +114,9 @@ export const PaymentReconciliationReport: React.FC<PaymentReconciliationReportPr
           linkedBk,
           cur,
           pDate,
+          pTime,
+          pTimestamp,
+          sortKey: ts.sortKey,
           fx,
           receiptOrRef,
           linkedDocLabel,
@@ -122,12 +135,13 @@ export const PaymentReconciliationReport: React.FC<PaymentReconciliationReportPr
             r.p.customerName.toLowerCase().includes(q) ||
             r.p.customerEmail.toLowerCase().includes(q) ||
             r.receiptOrRef.toLowerCase().includes(q) ||
-            r.linkedDocLabel.toLowerCase().includes(q);
+            r.linkedDocLabel.toLowerCase().includes(q) ||
+            (r.p.notes || '').toLowerCase().includes(q);
           if (!hit) return false;
         }
         return true;
       })
-      .sort((a, b) => b.pDate.localeCompare(a.pDate));
+      .sort((a, b) => b.sortKey.localeCompare(a.sortKey));
   }, [payments, invoiceMap, bookingMap, tenant.currency, dateFrom, dateTo, methodFilter, currencyFilter, reconcileFilter, contactSearch]);
 
   const summaryByCurrency = useMemo(() => {
@@ -224,22 +238,24 @@ export const PaymentReconciliationReport: React.FC<PaymentReconciliationReportPr
 
   const handleExportCsv = () => {
     const headers = [
-      'Payment Date',
+      'Date & Time',
       'Receipt / Ref No.',
       'Contact Name',
       'Linked Invoice / Booking No.',
       'Payment Method',
+      'Notes / Recorded By',
       'Currency',
       'Amount Received / Paid',
       'Exchange Rate',
       'Reconciliation Status',
     ];
     const dataRows = rows.map((r) => [
-      r.pDate,
+      r.pTimestamp,
       r.receiptOrRef,
       r.p.customerName,
       r.linkedDocLabel,
       formatMethod(r.p.method),
+      [r.p.notes, r.p.recordedByName ? `By ${r.p.recordedByName}` : ''].filter(Boolean).join(' · ') || '-',
       r.cur,
       r.p.amount.toFixed(2),
       r.fx,
@@ -248,6 +264,7 @@ export const PaymentReconciliationReport: React.FC<PaymentReconciliationReportPr
     const summaryRows = summaryByCurrency.map(([cur, s]) => [
       `TOTAL (${cur})`,
       `${s.count} Receipts`,
+      '',
       '',
       '',
       '',
@@ -270,16 +287,16 @@ export const PaymentReconciliationReport: React.FC<PaymentReconciliationReportPr
       await exportReportTableToPdf({
         tenant,
         title: 'Payment Collection & Reconciliation Report',
-        subtitle: 'Receipts Register, FX Conversion Rates & Bank/M-Pesa Reconciliation Status',
+        subtitle: 'Receipts Register, Timestamps, FX Conversion Rates & Bank/M-Pesa Reconciliation Status',
         filterSummary: `Dates: ${dateFrom || 'Start'} to ${dateTo || 'Now'} · Method: ${methodFilter} · Status: ${reconcileFilter}`,
         summaryItems: summaryByCurrency.map(([cur, s]) => ({
           label: `${cur} (${s.count})`,
           value: `Total ${formatMoney(s.total, cur)} · Reconciled ${formatMoney(s.reconciled, cur)}`,
         })),
         columns: [
-          { header: 'Date', widthWeight: 0.9 },
-          { header: 'Receipt / Ref', widthWeight: 1.4 },
-          { header: 'Contact Name', widthWeight: 1.5 },
+          { header: 'Date & Time', widthWeight: 1.1 },
+          { header: 'Receipt / Ref', widthWeight: 1.3 },
+          { header: 'Contact Name', widthWeight: 1.4 },
           { header: 'Linked Invoice / Booking', widthWeight: 1.4 },
           { header: 'Method', widthWeight: 0.9 },
           { header: 'Cur', widthWeight: 0.5 },
@@ -288,7 +305,7 @@ export const PaymentReconciliationReport: React.FC<PaymentReconciliationReportPr
           { header: 'Status', widthWeight: 0.9 },
         ],
         rows: rows.map((r) => [
-          r.pDate,
+          r.pTimestamp,
           r.receiptOrRef,
           r.p.customerName,
           r.linkedDocLabel,
@@ -624,11 +641,11 @@ export const PaymentReconciliationReport: React.FC<PaymentReconciliationReportPr
           <table className="w-full text-xs border-collapse">
             <thead>
               <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 font-medium">
-                <th className="text-left py-2.5 px-3">Payment Date</th>
+                <th className="text-left py-2.5 px-3">Date &amp; Time</th>
                 <th className="text-left py-2.5 px-3">Receipt / Ref No.</th>
                 <th className="text-left py-2.5 px-3">Contact Name</th>
                 <th className="text-left py-2.5 px-3">Linked Invoice / Booking</th>
-                <th className="text-left py-2.5 px-3">Method</th>
+                <th className="text-left py-2.5 px-3">Method &amp; Notes</th>
                 <th className="text-left py-2.5 px-3">Cur</th>
                 <th className="text-right py-2.5 px-3">Amount</th>
                 <th className="text-right py-2.5 px-3">FX Rate</th>
@@ -645,7 +662,12 @@ export const PaymentReconciliationReport: React.FC<PaymentReconciliationReportPr
               ) : (
                 rows.map((r) => (
                   <tr key={r.p.id} className="hover:bg-slate-50">
-                    <td className="py-2.5 px-3 font-mono-nums text-slate-600 whitespace-nowrap">{r.pDate}</td>
+                    <td className="py-2.5 px-3 font-mono-nums text-slate-700 whitespace-nowrap">
+                      <div>{r.pDate}</div>
+                      <div className="text-[11px] text-slate-500">
+                        {r.pTime !== '--:--' ? `Time ${r.pTime}` : ''}
+                      </div>
+                    </td>
                     <td className="py-2.5 px-3 font-mono-nums font-semibold text-slate-900 whitespace-nowrap">
                       {r.receiptOrRef}
                     </td>
@@ -664,7 +686,14 @@ export const PaymentReconciliationReport: React.FC<PaymentReconciliationReportPr
                         <span className="font-mono-nums text-slate-600">{r.linkedDocLabel}</span>
                       )}
                     </td>
-                    <td className="py-2.5 px-3 text-slate-700 whitespace-nowrap">{formatMethod(r.p.method)}</td>
+                    <td className="py-2.5 px-3 text-slate-700">
+                      <div className="whitespace-nowrap">{formatMethod(r.p.method)}</div>
+                      {(r.p.notes || r.p.recordedByName) && (
+                        <div className="text-[11px] text-slate-500 max-w-[200px] truncate">
+                          {[r.p.notes, r.p.recordedByName ? `By ${r.p.recordedByName}` : ''].filter(Boolean).join(' · ')}
+                        </div>
+                      )}
+                    </td>
                     <td className="py-2.5 px-3 font-mono-nums text-slate-700">{r.cur}</td>
                     <td className="py-2.5 px-3 text-right font-mono-nums font-semibold text-emerald-800 whitespace-nowrap">
                       {formatMoney(r.p.amount, r.cur)}

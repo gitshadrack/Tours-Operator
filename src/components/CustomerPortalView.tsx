@@ -23,6 +23,7 @@ import {
   CurrencyCode,
   DEFAULT_PACKAGE_MODULES,
   formatMoney,
+  formatPaymentTimestamp,
   generateSafeId,
   Invoice,
   LedgerEntry,
@@ -414,11 +415,12 @@ export const CustomerPortalView: React.FC<CustomerPortalViewProps> = ({
       const linked = invMap.get(p.invoiceId);
       const pCur = p.currency || linked?.currency || activeScope.defaultCurrency;
       if (pCur !== statementCurrency) continue;
+      const ts = formatPaymentTimestamp(p);
       raw.push({
-        date: p.paymentDate || linked?.issueDate || new Date().toISOString().slice(0, 10),
+        date: ts.date !== '-' ? ts.date : linked?.issueDate || new Date().toISOString().slice(0, 10),
         reference: p.receiptNo || p.reference,
         type: 'Payment',
-        description: `Payment (${p.method.replace('_', ' ').toUpperCase()}) for ${p.invoiceNo}`,
+        description: `Payment (${p.method.replace('_', ' ').toUpperCase()}${ts.time !== '--:--' ? ` at ${ts.time}` : ''}) for ${p.invoiceNo}${p.notes ? ` · ${p.notes}` : ''}`,
         debit: 0,
         credit: p.amount,
       });
@@ -954,7 +956,7 @@ export const CustomerPortalView: React.FC<CustomerPortalViewProps> = ({
                               </button>
                               <button
                                 type="button"
-                                onClick={() => void exportInvoiceToPdf(inv)}
+                                onClick={() => void exportInvoiceToPdf(inv, scopedPayments)}
                                 className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium border border-slate-200 rounded text-slate-800 hover:bg-slate-50"
                               >
                                 <Download className="w-3 h-3" />
@@ -989,7 +991,7 @@ export const CustomerPortalView: React.FC<CustomerPortalViewProps> = ({
                   </button>
                   <button
                     type="button"
-                    onClick={() => void exportInvoiceToPdf(selectedInvoice)}
+                    onClick={() => void exportInvoiceToPdf(selectedInvoice, scopedPayments)}
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-emerald-800 text-white rounded-md hover:bg-emerald-900"
                   >
                     <Download className="w-3.5 h-3.5" />
@@ -997,7 +999,7 @@ export const CustomerPortalView: React.FC<CustomerPortalViewProps> = ({
                   </button>
                 </div>
               </div>
-              <InvoicePreviewDocument invoice={selectedInvoice} />
+              <InvoicePreviewDocument invoice={selectedInvoice} payments={scopedPayments} />
             </div>
           )}
         </div>

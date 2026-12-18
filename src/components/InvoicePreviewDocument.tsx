@@ -1,15 +1,30 @@
-import React from 'react';
-import { formatMoney, Invoice } from '../types';
+import React, { useMemo } from 'react';
+import {
+  formatMoney,
+  formatPaymentMethodLabel,
+  getInvoicePaymentInstallments,
+  Invoice,
+  Payment,
+} from '../types';
 import { getTenantLogoPath } from '../utils/pdfExport';
 
 interface InvoicePreviewDocumentProps {
   invoice: Invoice;
   baseCurrency?: string;
+  payments?: Payment[];
 }
 
-export const InvoicePreviewDocument: React.FC<InvoicePreviewDocumentProps> = ({ invoice, baseCurrency }) => {
+export const InvoicePreviewDocument: React.FC<InvoicePreviewDocumentProps> = ({
+  invoice,
+  baseCurrency,
+  payments = [],
+}) => {
   const balanceDue = Math.max(0, invoice.totalDue - invoice.paidAmount);
   const showFx = Boolean(invoice.fxRateToBase && invoice.fxRateToBase !== 1 && baseCurrency && baseCurrency !== invoice.currency);
+  const installments = useMemo(
+    () => getInvoicePaymentInstallments(invoice, payments),
+    [invoice, payments]
+  );
 
   return (
     <div className="print-document bg-white border border-slate-200 rounded-lg p-8 md:p-10 text-slate-900 shadow-xs max-w-[780px] mx-auto">
@@ -129,8 +144,8 @@ export const InvoicePreviewDocument: React.FC<InvoicePreviewDocumentProps> = ({ 
         </div>
       </div>
 
-      {/* Totals & Signature matching reference layout */}
-      <div className="mt-10 flex flex-col items-end space-y-2">
+      {/* Totals */}
+      <div className="mt-8 flex flex-col items-end space-y-2">
         <div className="w-full max-w-xs flex items-center justify-between text-sm font-bold text-slate-950 pt-2 border-t border-slate-200">
           <span>TOTAL DUE ({invoice.currency})</span>
           <span className="font-mono-nums text-base">{formatMoney(invoice.totalDue, invoice.currency)}</span>
@@ -138,7 +153,9 @@ export const InvoicePreviewDocument: React.FC<InvoicePreviewDocumentProps> = ({ 
         {invoice.paidAmount > 0 && (
           <>
             <div className="w-full max-w-xs flex items-center justify-between text-xs text-emerald-700">
-              <span>Amount Paid</span>
+              <span>
+                Amount Paid{installments.length > 0 ? ` (${installments.length} installment${installments.length === 1 ? '' : 's'})` : ''}
+              </span>
               <span className="font-mono-nums font-medium">
                 {formatMoney(invoice.paidAmount, invoice.currency)}
               </span>
@@ -149,8 +166,65 @@ export const InvoicePreviewDocument: React.FC<InvoicePreviewDocumentProps> = ({ 
             </div>
           </>
         )}
+      </div>
 
-        <div className="pt-12 w-60 text-center">
+      {/* Payment Bits / Installment Schedule */}
+      {installments.length > 0 && (
+        <div className="mt-8 pt-5 border-t border-slate-200 space-y-2.5">
+          <div className="flex items-center justify-between">
+            <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wide">
+              Payment Installments Received ({installments.length})
+            </h4>
+            <span className="text-[11px] font-mono-nums text-slate-500">
+              Chronological Date &amp; Time Audit
+            </span>
+          </div>
+          <div className="border border-slate-200 rounded-md overflow-hidden">
+            <table className="w-full text-xs border-collapse">
+              <thead>
+                <tr className="bg-slate-50 border-b border-slate-200 text-slate-600">
+                  <th className="text-left font-semibold py-2 px-2.5">#</th>
+                  <th className="text-left font-semibold py-2 px-2.5">Date &amp; Time</th>
+                  <th className="text-left font-semibold py-2 px-2.5">Receipt / Ref</th>
+                  <th className="text-left font-semibold py-2 px-2.5">Method &amp; Notes</th>
+                  <th className="text-right font-semibold py-2 px-2.5">Amount Paid</th>
+                  <th className="text-right font-semibold py-2 px-2.5">Balance After</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {installments.map((row) => (
+                  <tr key={row.payment.id}>
+                    <td className="py-2 px-2.5 font-mono-nums text-slate-500">{row.installmentNumber}</td>
+                    <td className="py-2 px-2.5 font-mono-nums text-slate-800 whitespace-nowrap">
+                      {row.timestampLabel}
+                    </td>
+                    <td className="py-2 px-2.5 font-mono-nums text-slate-900">
+                      <div className="font-medium">{row.payment.receiptNo || '-'}</div>
+                      <div className="text-[11px] text-slate-500">{row.payment.reference}</div>
+                    </td>
+                    <td className="py-2 px-2.5 text-slate-700">
+                      <div>{formatPaymentMethodLabel(row.payment.method)}</div>
+                      {row.payment.notes && (
+                        <div className="text-[11px] text-slate-500">{row.payment.notes}</div>
+                      )}
+                    </td>
+                    <td className="py-2 px-2.5 text-right font-mono-nums font-semibold text-emerald-800 whitespace-nowrap">
+                      {formatMoney(row.allocatedAmount, invoice.currency)}
+                    </td>
+                    <td className="py-2 px-2.5 text-right font-mono-nums text-slate-800 whitespace-nowrap">
+                      {formatMoney(row.remainingAfter, invoice.currency)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* Signature */}
+      <div className="mt-10 flex justify-end">
+        <div className="pt-8 w-60 text-center">
           <div className="border-t border-slate-900 pt-1.5 text-xs font-bold text-slate-900">
             {invoice.agencySnapshot.legalName || invoice.agencySnapshot.name || 'Authorized Signatory'}
           </div>

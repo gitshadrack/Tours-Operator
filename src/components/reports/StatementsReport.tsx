@@ -7,6 +7,7 @@ import {
   ContactType,
   CurrencyCode,
   formatMoney,
+  formatPaymentTimestamp,
   Invoice,
   LedgerAdjustment,
   LedgerEntry,
@@ -254,7 +255,8 @@ export const StatementsReport: React.FC<StatementsReportProps> = ({
       for (const pay of matchedPayments) {
         const linkedInv = invoiceMap.get(pay.invoiceId);
         const bk = linkedInv?.bookingId ? bookingMap.get(linkedInv.bookingId) : undefined;
-        const payDate = pay.paymentDate || new Date().toISOString().slice(0, 10);
+        const ts = formatPaymentTimestamp(pay);
+        const payDate = ts.date !== '-' ? ts.date : new Date().toISOString().slice(0, 10);
         let fxVarianceLabel: string | undefined;
         if (linkedInv && pay.fxRateToBase && linkedInv.fxRateToBase && pay.fxRateToBase !== linkedInv.fxRateToBase) {
           const fxDiff = Number(((pay.fxRateToBase - linkedInv.fxRateToBase) * pay.amount).toFixed(2));
@@ -264,9 +266,9 @@ export const StatementsReport: React.FC<StatementsReportProps> = ({
           date: payDate,
           reference: pay.receiptNo || pay.reference,
           type: 'Payment',
-          txTypeLabel: 'Payment/Receipt',
+          txTypeLabel: ts.time !== '--:--' ? `Payment (${ts.time})` : 'Payment/Receipt',
           bookingGuestRef: bk ? `${bk.bookingRef} · ${bk.favourOf}` : pay.invoiceNo,
-          description: `${pay.method.replace('_', ' ').toUpperCase()} · Ref ${pay.reference} (${pay.invoiceNo})`,
+          description: `${pay.method.replace('_', ' ').toUpperCase()} · Ref ${pay.reference} (${pay.invoiceNo})${pay.notes ? ` · ${pay.notes}` : ''}`,
           debit: 0,
           credit: pay.amount,
           fxNote: fxVarianceLabel,

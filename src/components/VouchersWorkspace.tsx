@@ -92,11 +92,11 @@ export const VouchersWorkspace: React.FC<VouchersWorkspaceProps> = ({
           existingNumbers: vouchers.map((item) => item.voucherNo),
           branchCode: br,
         }),
-        toRecipient: 'Sarova Mara Game Camp\nMaasai Mara National Reserve',
+        toRecipient: '',
         unit: br,
         ats: br,
         favourOf: '',
-        datesLabel: '3 Nights / 4 Days',
+        datesLabel: '',
         actionType: 'RESERVE' as VoucherAction,
         dateRequiredIn: '',
         dateRequiredOut: '',
@@ -115,8 +115,8 @@ export const VouchersWorkspace: React.FC<VouchersWorkspaceProps> = ({
         useCustomClause: false,
         customBillingClause: '',
         mealPlan: 'FB' as MealPlan,
-        specialRequirementsFlag: true,
-        specialRequirements: 'Window safari vehicle seating & vegetarian dinner option for 1 guest.',
+        specialRequirementsFlag: false,
+        specialRequirements: '',
         requestStatus: 'CONFIRMED' as VoucherRequestStatus,
         confirmationRef: '',
         followUpDate: '',
@@ -325,7 +325,7 @@ export const VouchersWorkspace: React.FC<VouchersWorkspaceProps> = ({
       branchCode: form.branchCode,
       bookingId: form.bookingId,
       supplierId: form.supplierId,
-      voucherNo: form.voucherNo || '48675',
+      voucherNo: form.voucherNo || 'VCH-DRAFT',
       toRecipient: form.toRecipient,
       unit: form.unit,
       ats: form.ats,
@@ -786,6 +786,7 @@ export const VouchersWorkspace: React.FC<VouchersWorkspaceProps> = ({
               required
               value={form.toRecipient}
               onChange={(e) => setForm({ ...form, toRecipient: e.target.value })}
+              placeholder="Hotel, camp, or lodge name & location"
               className="w-full px-3 py-2 text-sm border border-slate-200 rounded-md"
             />
           </div>

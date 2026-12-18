@@ -132,7 +132,7 @@ export const LposWorkspace: React.FC<LposWorkspaceProps> = ({
         paymentTerms: '14 Days from Service / Invoice Presentation',
         currency: tenant.currency as CurrencyCode,
         fxRateToBase: 1,
-        lineItems: [{ ...EMPTY_LINE, description: 'Safari Lodge Accommodation / Ground Service' }],
+        lineItems: [{ ...EMPTY_LINE }],
         notes: '',
         termsAndConditions:
           '1. Quote LPO number on all invoices and delivery notes.\n2. Any extras outside this LPO must be authorized in writing.',

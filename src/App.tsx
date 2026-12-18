@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Building2,
   CalendarDays,
@@ -33,6 +33,7 @@ import {
   setOnUnauthorizedHandler,
   SubscriptionStateInfo,
 } from './api/client';
+import { AppLaunchLoader } from './components/AppLaunchLoader';
 import { BookingsWorkspace } from './components/BookingsWorkspace';
 import { ContactsWorkspace } from './components/ContactsWorkspace';
 import { CustomerPortalView } from './components/CustomerPortalView';
@@ -64,6 +65,7 @@ import {
   LedgerAdjustment,
   LocalPurchaseOrder,
   Payment,
+  PaymentMethod,
   PlatformSettings,
   ROLE_LABELS,
   setLiveFxRates,
@@ -101,6 +103,10 @@ function AppShell() {
   const [fxRefreshing, setFxRefreshing] = useState(false);
   const [loadingWorkspace, setLoadingWorkspace] = useState(false);
   const [restoringSession, setRestoringSession] = useState<boolean>(() => Boolean(getAuthToken()));
+  const [bootLoaderActive, setBootLoaderActive] = useState(true);
+  const [loginLoaderActive, setLoginLoaderActive] = useState(false);
+  const [loginBrandName, setLoginBrandName] = useState('Tours & Travels Agency Operations');
+  const loginLoaderTimerRef = useRef<number | null>(null);
   const [sessionNotice, setSessionNotice] = useState<string | null>(null);
   const [registeringNewBusiness, setRegisteringNewBusiness] = useState(false);
 
@@ -128,6 +134,7 @@ function AppShell() {
   const [usersMenuOpen, setUsersMenuOpen] = useState(false);
   const [activeReportId, setActiveReportId] = useState<ReportId>('hub');
   const [statementContactId, setStatementContactId] = useState<string | null>(null);
+  const [reportPaymentMethodFilter, setReportPaymentMethodFilter] = useState<'ALL' | PaymentMethod>('ALL');
   const [focusInvoiceId, setFocusInvoiceId] = useState<string | null>(null);
   const [focusVoucherId, setFocusVoucherId] = useState<string | null>(null);
   const [focusBookingId, setFocusBookingId] = useState<string | null>(null);
@@ -142,6 +149,18 @@ function AppShell() {
     const params = new URLSearchParams(window.location.search);
     const invId = params.get('invoice');
     if (invId) setPortalInvoiceId(invId);
+  }, []);
+
+  useEffect(() => {
+    const bootTimer = window.setTimeout(() => {
+      setBootLoaderActive(false);
+    }, 3000);
+    return () => {
+      window.clearTimeout(bootTimer);
+      if (loginLoaderTimerRef.current !== null) {
+        window.clearTimeout(loginLoaderTimerRef.current);
+      }
+    };
   }, []);
 
   const refreshBootstrap = useCallback(async () => {
@@ -167,7 +186,20 @@ function AppShell() {
   }, []);
 
   const handleAuthSuccess = useCallback(
-    async (auth: AuthResponse) => {
+    async (auth: AuthResponse, options?: { showLoginLoader?: boolean }) => {
+      const shouldShowLoginLoader = options?.showLoginLoader !== false;
+      if (shouldShowLoginLoader) {
+        if (loginLoaderTimerRef.current !== null) {
+          window.clearTimeout(loginLoaderTimerRef.current);
+        }
+        setLoginBrandName(auth.tenant?.name || 'Tours & Travels Agency Operations');
+        setLoginLoaderActive(true);
+        loginLoaderTimerRef.current = window.setTimeout(() => {
+          setLoginLoaderActive(false);
+          loginLoaderTimerRef.current = null;
+        }, 3000);
+      }
+
       setSessionNotice(null);
       setAuthToken(auth.token);
       setCurrentUser(auth.user);
@@ -232,10 +264,15 @@ function AppShell() {
 
   const handleStopImpersonation = useCallback(async () => {
     const auth = await apiStopImpersonation();
-    await handleAuthSuccess(auth);
+    await handleAuthSuccess(auth, { showLoginLoader: false });
   }, [handleAuthSuccess]);
 
   const clearWorkspaceState = useCallback(() => {
+    if (loginLoaderTimerRef.current !== null) {
+      window.clearTimeout(loginLoaderTimerRef.current);
+      loginLoaderTimerRef.current = null;
+    }
+    setLoginLoaderActive(false);
     setAuthToken(null);
     setLiveFxRates(null);
     setLiveFxInfo(null);
@@ -284,7 +321,7 @@ function AppShell() {
     apiRestoreSession()
       .then(async (auth) => {
         if (!cancelled) {
-          await handleAuthSuccess(auth);
+          await handleAuthSuccess(auth, { showLoginLoader: false });
         }
       })
       .catch(() => {
@@ -411,21 +448,31 @@ function AppShell() {
     [contacts]
   );
 
-  if (restoringSession && !currentUser) {
+  if (bootLoaderActive || (restoringSession && !currentUser)) {
     return (
-      <div className="min-h-screen bg-stone-50 flex items-center justify-center">
-        <div className="text-sm text-slate-600">Restoring your workspace session...</div>
-      </div>
+      <AppLaunchLoader
+        mode="launch"
+        brandTitle={activeTenant?.name || 'Tours & Travels Agency Operations'}
+      />
     );
   }
 
-  // Signed-Out Gate -> UltimatePOS Login & Business Registration Wizard
+  if (loginLoaderActive) {
+    return (
+      <AppLaunchLoader
+        mode="login"
+        brandTitle={loginBrandName}
+      />
+    );
+  }
+
+  // Signed-Out Gate -> Login & Business Registration Wizard
   if (!currentUser || !activeTenant) {
     return (
       <WorkspaceOnboarding
         initialMode="login"
         sessionNotice={sessionNotice}
-        onAuthSuccess={(auth) => void handleAuthSuccess(auth)}
+        onAuthSuccess={(auth) => void handleAuthSuccess(auth, { showLoginLoader: true })}
       />
     );
   }
@@ -435,7 +482,7 @@ function AppShell() {
     return (
       <WorkspaceOnboarding
         initialMode="register"
-        onAuthSuccess={(auth) => void handleAuthSuccess(auth)}
+        onAuthSuccess={(auth) => void handleAuthSuccess(auth, { showLoginLoader: true })}
         onCancelRegister={() => setRegisteringNewBusiness(false)}
       />
     );
@@ -443,9 +490,10 @@ function AppShell() {
 
   if (loadingWorkspace) {
     return (
-      <div className="min-h-screen bg-stone-50 flex items-center justify-center">
-        <div className="text-sm text-slate-600">Loading {activeTenant.name} workspace...</div>
-      </div>
+      <AppLaunchLoader
+        mode="login"
+        brandTitle={activeTenant.name}
+      />
     );
   }
 
@@ -704,6 +752,7 @@ function AppShell() {
                         onClick={() => {
                           setActiveReportId('hub');
                           setStatementContactId(null);
+                          setReportPaymentMethodFilter('ALL');
                           setActiveSection('reports');
                           setMobileMenuOpen(false);
                         }}
@@ -722,6 +771,7 @@ function AppShell() {
                           onClick={() => {
                             setActiveReportId(rep.id);
                             if (rep.id !== 'statements') setStatementContactId(null);
+                            setReportPaymentMethodFilter('ALL');
                             setActiveSection('reports');
                             setMobileMenuOpen(false);
                           }}
@@ -979,16 +1029,48 @@ function AppShell() {
               payments={payments}
               tripExpenses={tripExpenses}
               adjustments={adjustments}
+              canAccess={{
+                contacts: canAccessSection(activeRole, 'contacts', activePermissions),
+                bookings: canAccessSection(activeRole, 'bookings', activePermissions),
+                lpos: canAccessSection(activeRole, 'lpos', activePermissions),
+                vouchers:
+                  canAccessSection(activeRole, 'vouchers', activePermissions) &&
+                  isSectionAllowedByModule('vouchers'),
+                invoices:
+                  canAccessSection(activeRole, 'invoices', activePermissions) &&
+                  isSectionAllowedByModule('invoices'),
+                reports: canAccessSection(activeRole, 'reports', activePermissions),
+                overdue: canAccessSection(activeRole, 'overdue', activePermissions),
+                portal:
+                  canAccessSection(activeRole, 'portal', activePermissions) &&
+                  isSectionAllowedByModule('portal'),
+              }}
               onOpenInvoices={() => setActiveSection('invoices')}
+              onOpenInvoice={(id) => {
+                setFocusInvoiceId(id);
+                setActiveSection('invoices');
+              }}
               onOpenVouchers={() => setActiveSection('vouchers')}
+              onOpenVoucher={(id) => {
+                setFocusVoucherId(id);
+                setActiveSection('vouchers');
+              }}
               onOpenBookings={() => setActiveSection('bookings')}
+              onOpenBooking={(id) => {
+                setFocusBookingId(id);
+                setActiveSection('bookings');
+              }}
+              onOpenContacts={() => setActiveSection('contacts')}
+              onOpenLpos={() => setActiveSection('lpos')}
               onOpenStatements={() => {
                 setReportsMenuOpen(true);
+                setReportPaymentMethodFilter('ALL');
                 setActiveReportId('aging');
                 setActiveSection('reports');
               }}
-              onOpenReports={(rid) => {
+              onOpenReports={(rid, method) => {
                 setReportsMenuOpen(true);
+                setReportPaymentMethodFilter(method || 'ALL');
                 setActiveReportId(rid || 'hub');
                 setActiveSection('reports');
               }}
@@ -1146,8 +1228,10 @@ function AppShell() {
               adjustments={adjustments}
               initialReportId={activeReportId}
               initialContactId={statementContactId}
+              initialPaymentMethodFilter={reportPaymentMethodFilter}
               onReportChange={(rid) => {
                 setActiveReportId(rid);
+                setReportPaymentMethodFilter('ALL');
                 setReportsMenuOpen(true);
               }}
               onOpenInvoice={(id) => {

@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import express from 'express';
 import type { NextFunction, Request, Response } from 'express';
+import http from 'http';
 import nodemailer from 'nodemailer';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -742,9 +743,9 @@ app.post('/api/auth/register-business', (req: Request, res: Response) => {
     updatedAt: nowIso,
   };
 
-  if (seedSampleData !== false) {
+  if (seedSampleData === true) {
     const sampleContactId = makeSafeId('cli_sample');
-    seedSampleTenantData(db, newTenant, adminId, sampleContactId, 'bookings@africanhorizons.co.ke');
+    seedSampleTenantData(db, newTenant, adminId, sampleContactId, 'bookings@client-example.com');
   }
 
   saveDb(db);
@@ -2374,7 +2375,7 @@ app.post('/api/erp/payments/allocate', requireAuth, (req: AuthedRequest, res: Re
     return;
   }
 
-  const { receiptNo, paymentDate, method, reference, fxRateToBase, allocations } = req.body ?? {};
+  const { receiptNo, paymentDate, paymentTime, method, reference, notes, fxRateToBase, allocations } = req.body ?? {};
 
   if (!Array.isArray(allocations) || allocations.length === 0) {
     res.status(400).json({ error: 'At least one invoice allocation is required.' });
@@ -2415,6 +2416,13 @@ app.post('/api/erp/payments/allocate', requireAuth, (req: AuthedRequest, res: Re
       ? method
       : 'bank_transfer';
 
+  const cleanDate =
+    typeof paymentDate === 'string' && paymentDate.trim() ? paymentDate.trim().slice(0, 20) : nowIso.slice(0, 10);
+  const rawTime = typeof paymentTime === 'string' ? paymentTime.trim() : '';
+  const cleanTime = /^\d{2}:\d{2}/.test(rawTime) ? rawTime.slice(0, 5) : nowIso.slice(11, 16);
+  const cleanPaidAt = `${cleanDate}T${cleanTime}:00`;
+  const cleanNotes = typeof notes === 'string' ? notes.trim().slice(0, 400) : '';
+
   const newPayment: Payment = {
     id: paymentId,
     tenantId: actor.tenantId,
@@ -2425,8 +2433,9 @@ app.post('/api/erp/payments/allocate', requireAuth, (req: AuthedRequest, res: Re
     amount: totalReceipt,
     currency: primaryInv.currency,
     fxRateToBase: Math.max(0.0001, Number(fxRateToBase) || 1),
-    paymentDate:
-      typeof paymentDate === 'string' && paymentDate.trim() ? paymentDate.trim().slice(0, 20) : nowIso.slice(0, 10),
+    paymentDate: cleanDate,
+    paymentTime: cleanTime,
+    paidAt: cleanPaidAt,
     receiptNo:
       typeof receiptNo === 'string' && receiptNo.trim()
         ? receiptNo.trim().slice(0, 60)
@@ -2438,6 +2447,8 @@ app.post('/api/erp/payments/allocate', requireAuth, (req: AuthedRequest, res: Re
       typeof reference === 'string' && reference.trim()
         ? reference.trim().slice(0, 120)
         : `PAY-${Date.now().toString(36).toUpperCase()}`,
+    notes: cleanNotes,
+    recordedByName: actor.displayName || actor.username,
     status: 'completed',
     paidByUid: actor.id,
     createdAt: nowIso,
@@ -2910,10 +2921,17 @@ async function startServer() {
 
   getDb();
 
+  const httpServer = http.createServer(app);
+
   if (!isProd) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: false,
+        allowedHosts: true,
+        ws: { server: httpServer },
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
@@ -2925,7 +2943,7 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`Server listening on http://0.0.0.0:${PORT}`);
   });
 }

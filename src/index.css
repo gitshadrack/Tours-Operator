@@ -23,6 +23,73 @@
   }
 }
 
+@keyframes loader-spin-cw {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes loader-spin-ccw {
+  from {
+    transform: rotate(360deg);
+  }
+  to {
+    transform: rotate(0deg);
+  }
+}
+
+@keyframes loader-emblem-breathe {
+  0%, 100% {
+    transform: scale(1);
+    opacity: 0.96;
+  }
+  50% {
+    transform: scale(1.04);
+    opacity: 1;
+  }
+}
+
+@keyframes loader-progress-3s {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+.loader-spin-cw {
+  animation: loader-spin-cw 2.8s linear infinite;
+}
+
+.loader-spin-ccw {
+  animation: loader-spin-ccw 4.2s linear infinite;
+}
+
+.loader-emblem-breathe {
+  animation: loader-emblem-breathe 2.4s ease-in-out infinite;
+}
+
+.loader-progress-3s {
+  transform-origin: left center;
+  animation: loader-progress-3s 3s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .loader-spin-cw,
+  .loader-spin-ccw,
+  .loader-emblem-breathe {
+    animation: none;
+  }
+  .loader-progress-3s {
+    animation: none;
+    transform: scaleX(1);
+  }
+}
+
 @media print {
   .no-print {
     display: none !important;

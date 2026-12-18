@@ -318,7 +318,6 @@ export const BookingsWorkspace: React.FC<BookingsWorkspaceProps> = ({
 
     const isNew = !editingBooking;
     const docId = editingBooking?.id || generateSafeId(`bk_${form.bookingRef}`);
-    const path = `tenants/${tenant.id}/bookings`;
 
     let nextHistory: AmendmentHistoryEntry[] = editingBooking?.amendmentHistory
       ? [...editingBooking.amendmentHistory]
@@ -352,7 +351,7 @@ export const BookingsWorkspace: React.FC<BookingsWorkspaceProps> = ({
     const payload: Record<string, unknown> = {
       tenantId: tenant.id,
       branchCode: form.branchCode.slice(0, 20),
-      bookingRef: form.bookingRef.trim().replace(/[^A-Za-z0-9_-]/g, '-').slice(0, 40),
+      bookingRef: form.bookingRef.trim().replace(/[^A-Za-z0-9_/-]/g, '-').slice(0, 40),
       clientId: form.clientId.slice(0, 128),
       clientName: form.clientName.trim().slice(0, 160),
       clientEmail: form.clientEmail.trim().toLowerCase().slice(0, 160),

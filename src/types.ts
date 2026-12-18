@@ -505,11 +505,15 @@ export interface Payment {
   currency?: CurrencyCode;
   fxRateToBase?: number;
   paymentDate?: string;
+  paymentTime?: string;
+  paidAt?: string;
   receiptNo?: string;
   reconciled?: boolean;
   allocations?: PaymentAllocation[];
   method: PaymentMethod;
   reference: string;
+  notes?: string;
+  recordedByName?: string;
   status: 'completed' | 'pending' | 'failed';
   paidByUid: string;
   createdAt?: unknown;
@@ -1003,4 +1007,103 @@ export function sanitizeIdSegment(raw: string): string {
 export function generateSafeId(prefix: string): string {
   const rand = Math.random().toString(36).slice(2, 8);
   return `${sanitizeIdSegment(prefix)}_${Date.now().toString(36)}_${rand}`;
+}
+
+export function formatPaymentMethodLabel(method: PaymentMethod): string {
+  if (method === 'bank_transfer') return 'Bank Transfer';
+  if (method === 'mpesa') return 'M-Pesa';
+  if (method === 'card') return 'Card';
+  return 'Cash';
+}
+
+export function formatPaymentTimestamp(
+  p: Pick<Payment, 'paymentDate' | 'paymentTime' | 'paidAt' | 'createdAt'>
+): { date: string; time: string; label: string; sortKey: string } {
+  const createdStr = typeof p.createdAt === 'string' ? p.createdAt : '';
+  const paidAtStr = typeof p.paidAt === 'string' ? p.paidAt : '';
+
+  let date = typeof p.paymentDate === 'string' && p.paymentDate.trim() ? p.paymentDate.trim().slice(0, 10) : '';
+  if (!date && paidAtStr.length >= 10) date = paidAtStr.slice(0, 10);
+  if (!date && createdStr.length >= 10) date = createdStr.slice(0, 10);
+  if (!date) date = '-';
+
+  let time = typeof p.paymentTime === 'string' && p.paymentTime.trim() ? p.paymentTime.trim().slice(0, 5) : '';
+  if (!time && paidAtStr.includes('T') && paidAtStr.length >= 16) {
+    time = paidAtStr.slice(11, 16);
+  }
+  if (!time && createdStr) {
+    const parsed = new Date(createdStr);
+    if (!Number.isNaN(parsed.getTime())) {
+      const hh = String(parsed.getHours()).padStart(2, '0');
+      const mm = String(parsed.getMinutes()).padStart(2, '0');
+      time = `${hh}:${mm}`;
+    }
+  }
+  if (!time) time = '--:--';
+
+  const sortTime = time === '--:--' ? '00:00' : time;
+  const sortKey = `${date}T${sortTime}|${createdStr || paidAtStr}`;
+  const label = time !== '--:--' ? `${date} · ${time}` : date;
+  return { date, time, label, sortKey };
+}
+
+export interface InvoiceInstallmentRow {
+  payment: Payment;
+  installmentNumber: number;
+  allocatedAmount: number;
+  date: string;
+  time: string;
+  timestampLabel: string;
+  cumulativePaid: number;
+  remainingAfter: number;
+}
+
+export function getInvoicePaymentInstallments(
+  invoice: Pick<Invoice, 'id' | 'totalDue' | 'paidAmount'>,
+  payments: Payment[]
+): InvoiceInstallmentRow[] {
+  const matched: Array<{ payment: Payment; allocatedAmount: number; sortKey: string; date: string; time: string; label: string }> = [];
+
+  for (const p of payments) {
+    if (p.status === 'failed') continue;
+    const alloc = p.allocations?.find((a) => a.invoiceId === invoice.id);
+    let allocatedAmount = 0;
+    if (alloc) {
+      allocatedAmount = Number(alloc.amount) || 0;
+    } else if (p.invoiceId === invoice.id) {
+      allocatedAmount = Number(p.amount) || 0;
+    }
+    if (allocatedAmount <= 0) continue;
+
+    const ts = formatPaymentTimestamp(p);
+    matched.push({
+      payment: p,
+      allocatedAmount: Number(allocatedAmount.toFixed(2)),
+      sortKey: ts.sortKey,
+      date: ts.date,
+      time: ts.time,
+      label: ts.label,
+    });
+  }
+
+  matched.sort((a, b) => a.sortKey.localeCompare(b.sortKey));
+
+  const recordedTotal = Number(matched.reduce((s, m) => s + m.allocatedAmount, 0).toFixed(2));
+  const priorUnloggedPaid = Math.max(0, Number(((invoice.paidAmount || 0) - recordedTotal).toFixed(2)));
+  let cumulative = priorUnloggedPaid;
+
+  return matched.map((item, idx) => {
+    cumulative = Number((cumulative + item.allocatedAmount).toFixed(2));
+    const remainingAfter = Math.max(0, Number(((invoice.totalDue || 0) - cumulative).toFixed(2)));
+    return {
+      payment: item.payment,
+      installmentNumber: idx + 1,
+      allocatedAmount: item.allocatedAmount,
+      date: item.date,
+      time: item.time,
+      timestampLabel: item.label,
+      cumulativePaid: cumulative,
+      remainingAfter,
+    };
+  });
 }

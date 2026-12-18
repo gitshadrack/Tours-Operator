@@ -335,8 +335,10 @@ export function apiDeleteDoc(collectionName: string, docId: string): Promise<{ d
 export function apiAllocatePayment(payload: {
   receiptNo: string;
   paymentDate: string;
+  paymentTime?: string;
   method: PaymentMethod;
   reference: string;
+  notes?: string;
   fxRateToBase: number;
   allocations: Array<{ invoiceId: string; amount: number }>;
 }): Promise<{ payment: Payment; invoices: Invoice[] }> {

@@ -925,14 +925,9 @@ function createInitialDatabase(): ErpDatabase {
   const packages = createDefaultPackages();
   const defaultPassHash = hashPassword('123456');
 
-  // Tenant 1: Aloha Tours & Safaris Ltd. (Strictly a regular subscribed tenant business)
+  // Primary Tenant: Aloha Tours & Safaris Ltd. (Clean workspace ready for live transactions)
   const alohaId = 'aloha_ats';
   const alohaAdminId = 'usr_admin_aloha';
-  const alohaResId = 'usr_reservations_aloha';
-  const alohaAccId = 'usr_accounts_aloha';
-  const alohaClientId = 'usr_client_demo_aloha';
-  const alohaClientContactId = `cli_horizons_${alohaId}`;
-  const alohaClientEmail = 'bookings@africanhorizons.co.ke';
 
   const alohaTenant: Tenant = {
     id: alohaId,
@@ -959,99 +954,20 @@ function createInitialDatabase(): ErpDatabase {
     maxUsers: packages.growth.maxUsers,
     monthlyDocLimit: packages.growth.maxMonthlyDocs,
     enabledModules: { ...packages.growth.modules },
-    trialEndsAt: addDaysIso(today, -15),
-    currentPeriodEnd: addDaysIso(today, 25),
+    documentNumbering: getEffectiveDocumentNumbering({ name: 'Aloha Tours & Safaris Ltd.' }),
+    trialEndsAt: today,
+    currentPeriodEnd: addDaysIso(today, 30),
     ownerUid: alohaAdminId,
     ownerEmail: 'admin@alohasafaris.com',
-    createdAt: addDaysIso(today, -45) + 'T08:00:00.000Z',
+    createdAt: nowIso,
     updatedAt: nowIso,
   };
-
-  // Tenant 2: Savannah Trails & Expeditions Ltd. (Active Starter Tour Plan tenant)
-  const savannahId = 'savannah_trails';
-  const savannahAdminId = 'usr_admin_savannah';
-  const savannahResId = 'usr_res_savannah';
-  const savannahClientContactId = `cli_wild_${savannahId}`;
-
-  const savannahTenant: Tenant = {
-    id: savannahId,
-    name: 'Savannah Trails & Expeditions Ltd.',
-    legalName: 'Savannah Trails & Expeditions Ltd.',
-    poBoxAddress: 'P.O. Box 67120 - 00200, Westlands, Nairobi',
-    voucherAddress: 'P.O. Box 67120 - 00200 Nairobi',
-    phone: '+254 711 290 440',
-    email: 'reservations@savannahtrails.co.ke',
-    taxPin: 'P051908332W',
-    defaultClause: 'ALL EXTRAS TO BE PAID DIRECT IN CASH BY CLIENT(S)',
-    businessUnits: [
-      { code: 'NBO', name: 'Westlands HQ', city: 'Nairobi', invoicePrefix: 'ST-INV-', voucherPrefix: 'ST-VCH-' },
-    ],
-    currency: 'KES',
-    isActive: true,
-    packageId: 'starter',
-    packageName: packages.starter.name,
-    plan: 'starter',
-    subscriptionStatus: 'Active',
-    billingCycle: 'monthly',
-    maxBusinessUnits: packages.starter.maxBusinessUnits,
-    maxUsers: packages.starter.maxUsers,
-    monthlyDocLimit: packages.starter.maxMonthlyDocs,
-    enabledModules: { ...packages.starter.modules },
-    trialEndsAt: addDaysIso(today, -5),
-    currentPeriodEnd: addDaysIso(today, 19),
-    ownerUid: savannahAdminId,
-    ownerEmail: 'director@savannahtrails.co.ke',
-    createdAt: addDaysIso(today, -20) + 'T09:00:00.000Z',
-    updatedAt: nowIso,
-  };
-
-  // Tenant 3: Kilimanjaro Peaks Adventures (Expired Starter Plan — tests immediate lockout & renewal flow)
-  const kiliId = 'kili_peaks';
-  const kiliAdminId = 'usr_admin_kili';
-  const kiliClientContactId = `cli_nordic_${kiliId}`;
-
-  const kiliTenant: Tenant = {
-    id: kiliId,
-    name: 'Kilimanjaro Peaks Adventures',
-    legalName: 'Kilimanjaro Peaks Adventures Ltd.',
-    poBoxAddress: 'P.O. Box 1840, Arusha, Tanzania',
-    voucherAddress: 'P.O. Box 1840 Arusha',
-    phone: '+255 754 881 200',
-    email: 'ops@kilipeaks.co.tz',
-    taxPin: 'TIN-104-882-901',
-    defaultClause: 'ALL EXTRAS TO BE PAID DIRECT BY GUEST(S)',
-    businessUnits: [
-      { code: 'JRO', name: 'Arusha Desk', city: 'Arusha', invoicePrefix: 'KP-INV-', voucherPrefix: 'KP-VCH-' },
-    ],
-    currency: 'USD',
-    isActive: true,
-    packageId: 'starter',
-    packageName: packages.starter.name,
-    plan: 'starter',
-    subscriptionStatus: 'Expired',
-    billingCycle: 'monthly',
-    maxBusinessUnits: packages.starter.maxBusinessUnits,
-    maxUsers: packages.starter.maxUsers,
-    monthlyDocLimit: packages.starter.maxMonthlyDocs,
-    enabledModules: { ...packages.starter.modules },
-    trialEndsAt: addDaysIso(today, -25),
-    currentPeriodEnd: addDaysIso(today, -10),
-    ownerUid: kiliAdminId,
-    ownerEmail: 'admin@kilipeaks.co.tz',
-    createdAt: addDaysIso(today, -40) + 'T10:00:00.000Z',
-    updatedAt: nowIso,
-  };
-
-  const monthPrev1 = addDaysIso(today, -35);
-  const monthPrev2 = addDaysIso(today, -65);
 
   const db: ErpDatabase = {
     platformSettings: { ...DEFAULT_PLATFORM_SETTINGS },
     packages,
     tenants: {
       [alohaId]: alohaTenant,
-      [savannahId]: savannahTenant,
-      [kiliId]: kiliTenant,
     },
     users: {
       [SUPERADMIN_USER_ID]: {
@@ -1063,7 +979,7 @@ function createInitialDatabase(): ErpDatabase {
         firstName: 'Platform',
         lastName: 'Superadmin',
         displayName: 'Platform Superadmin',
-        email: 'superadmin@safariledger.io',
+        email: 'superadmin@toursagencyops.com',
         username: 'superadmin',
         passwordHash: defaultPassHash,
         role: 'superadmin',
@@ -1094,127 +1010,6 @@ function createInitialDatabase(): ErpDatabase {
         createdAt: nowIso,
         updatedAt: nowIso,
       },
-      [alohaResId]: {
-        id: alohaResId,
-        tenantId: alohaId,
-        businessId: alohaId,
-        isSuperadmin: false,
-        prefix: 'Ms.',
-        firstName: 'Grace',
-        lastName: 'Wanjiku',
-        displayName: 'Ms. Grace Wanjiku',
-        email: 'reservations@alohasafaris.com',
-        username: 'reservations',
-        passwordHash: defaultPassHash,
-        role: 'reservations',
-        permissions: defaultPermissionsForRole('reservations'),
-        allowedUnitCodes: ['ATS', 'MBA'],
-        defaultUnitCode: 'ATS',
-        isActive: true,
-        createdAt: nowIso,
-        updatedAt: nowIso,
-      },
-      [alohaAccId]: {
-        id: alohaAccId,
-        tenantId: alohaId,
-        businessId: alohaId,
-        isSuperadmin: false,
-        prefix: 'Mr.',
-        firstName: 'David',
-        lastName: 'Omondi',
-        displayName: 'Mr. David Omondi',
-        email: 'accounts@alohasafaris.com',
-        username: 'accounts',
-        passwordHash: defaultPassHash,
-        role: 'accounts',
-        permissions: defaultPermissionsForRole('accounts'),
-        allowedUnitCodes: ['ATS'],
-        defaultUnitCode: 'ATS',
-        isActive: true,
-        createdAt: nowIso,
-        updatedAt: nowIso,
-      },
-      [alohaClientId]: {
-        id: alohaClientId,
-        tenantId: alohaId,
-        businessId: alohaId,
-        isSuperadmin: false,
-        prefix: 'Ms.',
-        firstName: 'African Horizons',
-        lastName: 'Partner Desk',
-        displayName: 'African Horizons Travel Ltd.',
-        email: alohaClientEmail,
-        username: 'client_demo',
-        passwordHash: defaultPassHash,
-        role: 'client',
-        permissions: defaultPermissionsForRole('client'),
-        allowedUnitCodes: ['ATS'],
-        defaultUnitCode: 'ATS',
-        isActive: true,
-        contactId: alohaClientContactId,
-        createdAt: nowIso,
-        updatedAt: nowIso,
-      },
-      [savannahAdminId]: {
-        id: savannahAdminId,
-        tenantId: savannahId,
-        businessId: savannahId,
-        isSuperadmin: false,
-        prefix: 'Ms.',
-        firstName: 'Amina',
-        lastName: 'Hassan',
-        displayName: 'Ms. Amina Hassan',
-        email: 'director@savannahtrails.co.ke',
-        username: 'savannah_admin',
-        passwordHash: defaultPassHash,
-        role: 'admin',
-        permissions: defaultPermissionsForRole('admin'),
-        allowedUnitCodes: ['ALL'],
-        defaultUnitCode: 'NBO',
-        isActive: true,
-        createdAt: nowIso,
-        updatedAt: nowIso,
-      },
-      [savannahResId]: {
-        id: savannahResId,
-        tenantId: savannahId,
-        businessId: savannahId,
-        isSuperadmin: false,
-        prefix: 'Mr.',
-        firstName: 'Peter',
-        lastName: 'Mwangi',
-        displayName: 'Mr. Peter Mwangi',
-        email: 'ops@savannahtrails.co.ke',
-        username: 'savannah_res',
-        passwordHash: defaultPassHash,
-        role: 'reservations',
-        permissions: defaultPermissionsForRole('reservations'),
-        allowedUnitCodes: ['NBO'],
-        defaultUnitCode: 'NBO',
-        isActive: true,
-        createdAt: nowIso,
-        updatedAt: nowIso,
-      },
-      [kiliAdminId]: {
-        id: kiliAdminId,
-        tenantId: kiliId,
-        businessId: kiliId,
-        isSuperadmin: false,
-        prefix: 'Mr.',
-        firstName: 'Joseph',
-        lastName: 'Moshi',
-        displayName: 'Mr. Joseph Moshi',
-        email: 'admin@kilipeaks.co.tz',
-        username: 'kili_admin',
-        passwordHash: defaultPassHash,
-        role: 'admin',
-        permissions: defaultPermissionsForRole('admin'),
-        allowedUnitCodes: ['ALL'],
-        defaultUnitCode: 'JRO',
-        isActive: true,
-        createdAt: nowIso,
-        updatedAt: nowIso,
-      },
     },
     contacts: {},
     bookings: {},
@@ -1226,106 +1021,9 @@ function createInitialDatabase(): ErpDatabase {
     tripExpenses: {},
     adjustments: {},
     emailLogs: {},
-    subscriptionTransactions: {
-      sub_tx_1: {
-        id: 'sub_tx_1',
-        tenantId: alohaId,
-        businessName: alohaTenant.name,
-        packageId: 'growth',
-        packageName: packages.growth.name,
-        status: 'Approved',
-        startDate: monthPrev2,
-        trialEndDate: monthPrev2,
-        endDate: monthPrev1,
-        paidVia: 'Bank Transfer',
-        paymentTransactionRef: 'EFT-ALH-9041',
-        amountPaid: 99,
-        currency: 'USD',
-        createdBy: 'Platform Superadmin',
-        createdAt: `${monthPrev2}T10:00:00.000Z`,
-        updatedAt: `${monthPrev2}T10:00:00.000Z`,
-      },
-      sub_tx_2: {
-        id: 'sub_tx_2',
-        tenantId: alohaId,
-        businessName: alohaTenant.name,
-        packageId: 'growth',
-        packageName: packages.growth.name,
-        status: 'Approved',
-        startDate: addDaysIso(today, -5),
-        trialEndDate: addDaysIso(today, -5),
-        endDate: addDaysIso(today, 25),
-        paidVia: 'Card',
-        paymentTransactionRef: 'CARD-4242-ALH9',
-        amountPaid: 99,
-        currency: 'USD',
-        createdBy: 'Mr. Aloha Director',
-        createdAt: `${addDaysIso(today, -5)}T12:15:00.000Z`,
-        updatedAt: `${addDaysIso(today, -5)}T12:15:00.000Z`,
-      },
-      sub_tx_3: {
-        id: 'sub_tx_3',
-        tenantId: savannahId,
-        businessName: savannahTenant.name,
-        packageId: 'kenya_local',
-        packageName: packages.kenya_local.name,
-        status: 'Approved',
-        startDate: addDaysIso(today, -11),
-        trialEndDate: addDaysIso(today, -11),
-        endDate: addDaysIso(today, 19),
-        paidVia: 'M-Pesa',
-        paymentTransactionRef: 'MPESA-SLQ892K01',
-        amountPaid: 28500,
-        currency: 'KES',
-        createdBy: 'Ms. Amina Hassan',
-        createdAt: `${addDaysIso(today, -11)}T14:30:00.000Z`,
-        updatedAt: `${addDaysIso(today, -11)}T14:30:00.000Z`,
-      },
-      sub_tx_4: {
-        id: 'sub_tx_4',
-        tenantId: kiliId,
-        businessName: kiliTenant.name,
-        packageId: 'starter',
-        packageName: packages.starter.name,
-        status: 'Waiting',
-        startDate: today,
-        trialEndDate: today,
-        endDate: addDaysIso(today, 30),
-        paidVia: 'M-Pesa',
-        paymentTransactionRef: 'MPESA-KILI-7721X',
-        amountPaid: 39,
-        currency: 'USD',
-        notes: 'Submitted M-Pesa renewal confirmation for Starter Tour Plan',
-        createdBy: 'Mr. Joseph Moshi',
-        createdAt: nowIso,
-        updatedAt: nowIso,
-      },
-    },
+    subscriptionTransactions: {},
     subscriptionInvoices: {},
   };
-
-  // Seed Aloha Tours & Safaris Ltd. operational records (Invoice #2090, Voucher #48675, Booking #1042)
-  seedSampleTenantData(db, alohaTenant, alohaAdminId, alohaClientContactId, alohaClientEmail);
-
-  // Seed Savannah Trails sample operational records
-  seedSampleTenantData(db, savannahTenant, savannahAdminId, savannahClientContactId, 'groups@wildfrontiers.co.uk', {
-    clientName: 'Wild Frontiers Safari Club',
-    bookingRefNum: '301',
-    invoiceNo: 'ST-INV-3010',
-    secondInvoiceNo: 'ST-INV-3011',
-    voucherNo: '51200',
-    guestName: 'Ms. Claire Beaumont Party',
-  });
-
-  // Seed Kilimanjaro Peaks sample operational records
-  seedSampleTenantData(db, kiliTenant, kiliAdminId, kiliClientContactId, 'nordic@alpine-expeditions.no', {
-    clientName: 'Nordic Alpine Expeditions',
-    bookingRefNum: '101',
-    invoiceNo: 'KP-INV-1010',
-    secondInvoiceNo: 'KP-INV-1011',
-    voucherNo: '60110',
-    guestName: 'Mr. Henrik Lindqvist x 2',
-  });
 
   return db;
 }

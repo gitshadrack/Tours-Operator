@@ -3,9 +3,12 @@ import {
   Contact,
   CurrencyCode,
   formatMoney,
+  formatPaymentMethodLabel,
+  getInvoicePaymentInstallments,
   Invoice,
   LedgerEntry,
   LocalPurchaseOrder,
+  Payment,
   Tenant,
   Voucher,
   VoucherCopyEdition,
@@ -39,7 +42,7 @@ async function loadImageAsDataUrl(url: string): Promise<string | null> {
   }
 }
 
-export async function exportInvoiceToPdf(invoice: Invoice): Promise<void> {
+export async function exportInvoiceToPdf(invoice: Invoice, payments: Payment[] = []): Promise<void> {
   const doc = new jsPDF({ unit: 'mm', format: 'a4' });
   const logoData = await loadImageAsDataUrl(getTenantLogoPath(invoice.tenantId));
 
@@ -178,7 +181,56 @@ export async function exportInvoiceToPdf(invoice: Invoice): Promise<void> {
     doc.text(formatMoney(Math.max(0, invoice.totalDue - invoice.paidAmount), invoice.currency), right - 3, y, { align: 'right' });
   }
 
-  const sigY = 262;
+  const installments = getInvoicePaymentInstallments(invoice, payments);
+  if (installments.length > 0) {
+    y += 12;
+    if (y > 235) {
+      doc.addPage();
+      y = 20;
+    }
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(9.5);
+    doc.setTextColor(15, 23, 42);
+    doc.text(`Payment Installments Received (${installments.length})`, left, y);
+    y += 4;
+
+    doc.setFillColor(241, 245, 249);
+    doc.rect(left, y, right - left, 7, 'F');
+    doc.setFontSize(8);
+    doc.text('#', left + 2, y + 4.8);
+    doc.text('Date & Time', left + 10, y + 4.8);
+    doc.text('Receipt / Ref', left + 44, y + 4.8);
+    doc.text('Method', left + 90, y + 4.8);
+    doc.text('Paid', 158, y + 4.8, { align: 'right' });
+    doc.text('Balance After', right - 2, y + 4.8, { align: 'right' });
+    y += 7;
+
+    doc.setFont('helvetica', 'normal');
+    for (const row of installments) {
+      if (y > 250) {
+        doc.addPage();
+        y = 20;
+      }
+      const refText = row.payment.receiptNo
+        ? `${row.payment.receiptNo} (${row.payment.reference})`
+        : row.payment.reference;
+      doc.text(String(row.installmentNumber), left + 2, y + 4.5);
+      doc.text(row.timestampLabel, left + 10, y + 4.5);
+      doc.text(refText.slice(0, 26), left + 44, y + 4.5);
+      doc.text(formatPaymentMethodLabel(row.payment.method), left + 90, y + 4.5);
+      doc.text(formatMoney(row.allocatedAmount, invoice.currency), 158, y + 4.5, { align: 'right' });
+      doc.text(formatMoney(row.remainingAfter, invoice.currency), right - 2, y + 4.5, { align: 'right' });
+      doc.setDrawColor(226, 232, 240);
+      doc.line(left, y + 6.5, right, y + 6.5);
+      y += 6.5;
+    }
+  }
+
+  let sigY = 262;
+  if (y + 24 > sigY) {
+    doc.addPage();
+    sigY = 50;
+  }
   doc.setDrawColor(15, 23, 42);
   doc.setLineWidth(0.4);
   doc.line(126, sigY, right, sigY);

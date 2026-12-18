@@ -29,15 +29,16 @@ import {
   FIELD_LIMITS,
   formatDocumentNumber,
   formatMoney,
+  formatPaymentMethodLabel,
   generateSafeId,
   getDefaultFxRate,
+  getInvoicePaymentInstallments,
   Invoice,
   InvoiceLineItem,
   InvoiceStatus,
   InvoiceType,
   LocalPurchaseOrder,
   Payment,
-  PaymentAllocation,
   PaymentMethod,
   setLiveFxRates,
   Tenant,
@@ -107,8 +108,10 @@ export const InvoicesWorkspace: React.FC<InvoicesWorkspaceProps> = ({
   const [payForm, setPayForm] = useState({
     receiptNo: '',
     paymentDate: new Date().toISOString().slice(0, 10),
+    paymentTime: new Date().toTimeString().slice(0, 5),
     method: 'bank_transfer' as PaymentMethod,
     reference: '',
+    notes: '',
     fxRateToBase: 1,
     allocations: {} as Record<string, number>,
   });
@@ -145,8 +148,8 @@ export const InvoicesWorkspace: React.FC<InvoicesWorkspaceProps> = ({
         customerAddress: '',
         currency: tenant.currency,
         fxRateToBase: 1,
-        serviceRenderedSummary: 'Safari package, accommodation & private 4x4 ground transfers',
-        lineItems: [{ description: 'Masai Mara & Amboseli Safari Package', qty: 2, rate: 1450, amount: 2900 }],
+        serviceRenderedSummary: '',
+        lineItems: [{ ...EMPTY_LINE }],
         paidAmount: 0,
       };
     }
@@ -553,12 +556,15 @@ export const InvoicesWorkspace: React.FC<InvoicesWorkspaceProps> = ({
 
   const openPaymentModal = (inv: Invoice) => {
     const rem = Math.max(0, Number((inv.totalDue - inv.paidAmount).toFixed(2)));
+    const existingCount = getInvoicePaymentInstallments(inv, payments).length;
     setPayModalAnchor(inv);
     setPayForm({
       receiptNo: `RCT-${1001 + payments.length}`,
       paymentDate: new Date().toISOString().slice(0, 10),
+      paymentTime: new Date().toTimeString().slice(0, 5),
       method: 'bank_transfer',
       reference: `EFT-${Date.now().toString(36).toUpperCase().slice(-6)}`,
+      notes: existingCount > 0 ? `Installment #${existingCount + 1}` : '',
       fxRateToBase: inv.fxRateToBase || getDefaultFxRate(inv.currency, tenant.currency),
       allocations: { [inv.id]: rem },
     });
@@ -586,8 +592,10 @@ export const InvoicesWorkspace: React.FC<InvoicesWorkspaceProps> = ({
       await apiAllocatePayment({
         receiptNo: payForm.receiptNo.trim().slice(0, 60) || `RCT-${Date.now().toString(36).toUpperCase()}`,
         paymentDate: payForm.paymentDate.slice(0, 20),
+        paymentTime: payForm.paymentTime.slice(0, 5),
         method: payForm.method,
         reference: payForm.reference.trim().slice(0, 120) || `PAY-${Date.now().toString(36).toUpperCase()}`,
+        notes: payForm.notes.trim().slice(0, 400),
         fxRateToBase: Math.max(0.0001, Number(payForm.fxRateToBase) || 1),
         allocations: allocList.map((a) => ({ invoiceId: a.inv.id, amount: a.amount })),
       });
@@ -604,7 +612,7 @@ export const InvoicesWorkspace: React.FC<InvoicesWorkspaceProps> = ({
       setPayModalAnchor(null);
       setFeedback({
         type: 'ok',
-        text: `Receipt ${payForm.receiptNo} (${formatMoney(totalReceipt, primaryInv.currency)}) allocated across ${allocList.length} invoice(s).`,
+        text: `Receipt ${payForm.receiptNo} (${formatMoney(totalReceipt, primaryInv.currency)}) recorded on ${payForm.paymentDate} at ${payForm.paymentTime}.`,
       });
     } catch (error) {
       setFeedback({ type: 'err', text: error instanceof Error ? error.message : 'Unable to allocate payment.' });
@@ -612,6 +620,23 @@ export const InvoicesWorkspace: React.FC<InvoicesWorkspaceProps> = ({
       setSavingPay(false);
     }
   };
+
+  const handleTogglePaymentReconciled = async (payment: Payment) => {
+    try {
+      await apiUpdateDoc('payments', payment.id, { reconciled: !payment.reconciled });
+      await onRefresh();
+    } catch (error) {
+      setFeedback({
+        type: 'err',
+        text: error instanceof Error ? error.message : 'Unable to update reconciliation status.',
+      });
+    }
+  };
+
+  const selectedInvoiceInstallments = useMemo(
+    () => (selectedInvoice ? getInvoicePaymentInstallments(selectedInvoice, payments) : []),
+    [selectedInvoice, payments]
+  );
 
   const handleDeleteInvoice = async (inv: Invoice) => {
     try {
@@ -640,7 +665,7 @@ export const InvoicesWorkspace: React.FC<InvoicesWorkspaceProps> = ({
   const handleDownloadPdf = async () => {
     setExporting(true);
     try {
-      await exportInvoiceToPdf(livePreviewInvoice);
+      await exportInvoiceToPdf(livePreviewInvoice, payments);
     } finally {
       setExporting(false);
     }
@@ -773,6 +798,7 @@ export const InvoicesWorkspace: React.FC<InvoicesWorkspaceProps> = ({
                   const bal = Math.max(0, inv.totalDue - inv.paidAmount);
                   const isActive = inv.id === selectedId;
                   const effective = computeEffectiveStatus(inv);
+                  const invInstallments = getInvoicePaymentInstallments(inv, payments);
                   return (
                     <tr
                       key={inv.id}
@@ -796,7 +822,13 @@ export const InvoicesWorkspace: React.FC<InvoicesWorkspaceProps> = ({
                       </td>
                       <td className="py-2.5 px-4 font-mono-nums text-slate-600 whitespace-nowrap">{inv.dueDate}</td>
                       <td className="py-2.5 px-4 text-right font-mono-nums text-slate-900 whitespace-nowrap">
-                        {formatMoney(inv.totalDue, inv.currency)}
+                        <div>{formatMoney(inv.totalDue, inv.currency)}</div>
+                        {inv.paidAmount > 0 && (
+                          <div className="text-[11px] text-emerald-700">
+                            Paid {formatMoney(inv.paidAmount, inv.currency)}
+                            {invInstallments.length > 0 ? ` (${invInstallments.length} bit${invInstallments.length === 1 ? '' : 's'})` : ''}
+                          </div>
+                        )}
                       </td>
                       <td className="py-2.5 px-4 text-right font-mono-nums font-medium text-slate-900 whitespace-nowrap">
                         {formatMoney(bal, inv.currency)}
@@ -839,7 +871,7 @@ export const InvoicesWorkspace: React.FC<InvoicesWorkspaceProps> = ({
                               onClick={() => openPaymentModal(inv)}
                               className="px-2 py-1 text-xs font-medium text-emerald-800 hover:bg-emerald-50 rounded whitespace-nowrap"
                             >
-                              Record Payment
+                              {invInstallments.length > 0 ? '+ Pay Bit' : 'Record Payment'}
                             </button>
                           )}
                           <button
@@ -1163,7 +1195,18 @@ export const InvoicesWorkspace: React.FC<InvoicesWorkspaceProps> = ({
 
           <div className="grid grid-cols-2 gap-3 pt-2 border-t border-slate-200">
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">Amount Paid ({form.currency})</label>
+              <div className="flex items-center justify-between mb-1">
+                <label className="block text-xs font-medium text-slate-700">Amount Paid ({form.currency})</label>
+                {selectedInvoice && selectedInvoice.totalDue - selectedInvoice.paidAmount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => openPaymentModal(selectedInvoice)}
+                    className="text-[11px] font-medium text-emerald-800 hover:underline"
+                  >
+                    + Record Bit
+                  </button>
+                )}
+              </div>
               <input
                 type="number"
                 min={0}
@@ -1217,22 +1260,154 @@ export const InvoicesWorkspace: React.FC<InvoicesWorkspaceProps> = ({
               Download PDF ({livePreviewInvoice.invoiceNo}.pdf)
             </button>
           </div>
-          <InvoicePreviewDocument invoice={livePreviewInvoice} baseCurrency={tenant.currency} />
+          <InvoicePreviewDocument
+            invoice={livePreviewInvoice}
+            baseCurrency={tenant.currency}
+            payments={payments}
+          />
         </div>
       </div>
+
+      {/* Payment Installments ("In Bits") Chronological Audit Ledger */}
+      {selectedInvoice && (
+        <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
+          <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <h3 className="text-sm font-semibold text-slate-900">
+                Payment Installments Ledger —{' '}
+                <span className="font-mono-nums">{selectedInvoice.invoiceNo}</span>
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Every partial payment bit tracked with exact date, time, receipt reference, channel, staff recorder, and remaining balance.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-4 text-xs">
+              <div className="font-mono-nums text-slate-600">
+                Total: <span className="font-semibold text-slate-900">{formatMoney(selectedInvoice.totalDue, selectedInvoice.currency)}</span>
+              </div>
+              <div className="font-mono-nums text-emerald-800">
+                Paid ({selectedInvoiceInstallments.length} bit{selectedInvoiceInstallments.length === 1 ? '' : 's'}):{' '}
+                <span className="font-semibold">{formatMoney(selectedInvoice.paidAmount, selectedInvoice.currency)}</span>
+              </div>
+              <div className="font-mono-nums text-slate-900">
+                Remaining:{' '}
+                <span className="font-bold">
+                  {formatMoney(Math.max(0, selectedInvoice.totalDue - selectedInvoice.paidAmount), selectedInvoice.currency)}
+                </span>
+              </div>
+              {selectedInvoice.totalDue - selectedInvoice.paidAmount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => openPaymentModal(selectedInvoice)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-emerald-800 text-white rounded-md hover:bg-emerald-900 whitespace-nowrap shrink-0"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  Record Payment Bit
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs border-collapse">
+              <thead>
+                <tr className="bg-slate-50/70 border-b border-slate-200 text-slate-500 font-medium">
+                  <th className="text-left py-2.5 px-4">#</th>
+                  <th className="text-left py-2.5 px-4">Date &amp; Time</th>
+                  <th className="text-left py-2.5 px-4">Receipt &amp; Reference</th>
+                  <th className="text-left py-2.5 px-4">Method</th>
+                  <th className="text-left py-2.5 px-4">Details / Recorded By</th>
+                  <th className="text-right py-2.5 px-4">Amount Paid</th>
+                  <th className="text-right py-2.5 px-4">Cumulative Paid</th>
+                  <th className="text-right py-2.5 px-4">Balance After</th>
+                  <th className="text-right py-2.5 px-4">Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {selectedInvoiceInstallments.length === 0 ? (
+                  <tr>
+                    <td colSpan={9} className="py-8 text-center text-sm text-slate-500">
+                      No payment installments recorded yet for {selectedInvoice.invoiceNo}. Click &ldquo;Record Payment Bit&rdquo; to log a deposit or full settlement.
+                    </td>
+                  </tr>
+                ) : (
+                  selectedInvoiceInstallments.map((row) => (
+                    <tr key={row.payment.id} className="hover:bg-slate-50">
+                      <td className="py-2.5 px-4 font-mono-nums font-semibold text-slate-600">
+                        Bit #{row.installmentNumber}
+                      </td>
+                      <td className="py-2.5 px-4 font-mono-nums text-slate-900 whitespace-nowrap">
+                        <div>{row.date}</div>
+                        <div className="text-[11px] text-slate-500">
+                          {row.time !== '--:--' ? `Time ${row.time}` : 'Time not specified'}
+                        </div>
+                      </td>
+                      <td className="py-2.5 px-4 font-mono-nums text-slate-900 whitespace-nowrap">
+                        <div className="font-semibold">{row.payment.receiptNo || '-'}</div>
+                        <div className="text-[11px] text-slate-500">{row.payment.reference}</div>
+                      </td>
+                      <td className="py-2.5 px-4 text-slate-700 whitespace-nowrap">
+                        {formatPaymentMethodLabel(row.payment.method)}
+                      </td>
+                      <td className="py-2.5 px-4 text-slate-700 max-w-[240px]">
+                        <div>{row.payment.notes || 'Installment receipt'}</div>
+                        {row.payment.recordedByName && (
+                          <div className="text-[11px] text-slate-500">By {row.payment.recordedByName}</div>
+                        )}
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-mono-nums font-semibold text-emerald-800 whitespace-nowrap">
+                        {formatMoney(row.allocatedAmount, selectedInvoice.currency)}
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-mono-nums text-slate-700 whitespace-nowrap">
+                        {formatMoney(row.cumulativePaid, selectedInvoice.currency)}
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-mono-nums font-semibold text-slate-950 whitespace-nowrap">
+                        {formatMoney(row.remainingAfter, selectedInvoice.currency)}
+                      </td>
+                      <td className="py-2.5 px-4 text-right whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => void handleTogglePaymentReconciled(row.payment)}
+                          className={`inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border ${
+                            row.payment.reconciled
+                              ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                              : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                          }`}
+                        >
+                          {row.payment.reconciled ? (
+                            <>
+                              <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                              Reconciled
+                            </>
+                          ) : (
+                            <>
+                              <Clock className="w-3 h-3 text-slate-400" />
+                              Pending
+                            </>
+                          )}
+                        </button>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
 
       {/* Partial / Multi-Invoice Payment Allocation & Receipt Modal */}
       {payModalAnchor && (
         <div className="fixed inset-0 bg-slate-900/40 z-50 flex items-center justify-center p-4 overflow-y-auto">
           <form
             onSubmit={handleCommitPaymentAllocation}
-            className="bg-white border border-slate-200 rounded-xl max-w-xl w-full p-6 space-y-4 shadow-xl my-8"
+            className="bg-white border border-slate-200 rounded-xl max-w-2xl w-full p-6 space-y-4 shadow-xl my-8"
           >
             <div className="flex items-center justify-between pb-3 border-b border-slate-200">
               <div className="flex items-center gap-2">
                 <CreditCard className="w-4 h-4 text-emerald-800" />
                 <h3 className="text-base font-semibold text-slate-900">
-                  Record Receipt &amp; Multi-Invoice Allocation ({payModalAnchor.currency})
+                  Record Payment Bit / Receipt ({payModalAnchor.currency})
                 </h3>
               </div>
               <button
@@ -1244,7 +1419,7 @@ export const InvoicesWorkspace: React.FC<InvoicesWorkspaceProps> = ({
               </button>
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">Receipt No</label>
                 <input
@@ -1262,6 +1437,16 @@ export const InvoicesWorkspace: React.FC<InvoicesWorkspaceProps> = ({
                   required
                   value={payForm.paymentDate}
                   onChange={(e) => setPayForm({ ...payForm, paymentDate: e.target.value })}
+                  className="w-full px-2.5 py-1.5 text-xs font-mono-nums border border-slate-200 rounded-md"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">Payment Time</label>
+                <input
+                  type="time"
+                  required
+                  value={payForm.paymentTime}
+                  onChange={(e) => setPayForm({ ...payForm, paymentTime: e.target.value })}
                   className="w-full px-2.5 py-1.5 text-xs font-mono-nums border border-slate-200 rounded-md"
                 />
               </div>
@@ -1288,6 +1473,19 @@ export const InvoicesWorkspace: React.FC<InvoicesWorkspaceProps> = ({
                   className="w-full px-2.5 py-1.5 text-xs font-mono-nums border border-slate-200 rounded-md"
                 />
               </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Installment Notes / Payer Details
+              </label>
+              <input
+                type="text"
+                value={payForm.notes}
+                onChange={(e) => setPayForm({ ...payForm, notes: e.target.value })}
+                placeholder="e.g. 1st deposit bit via M-Pesa Till or KCB Swift confirmation"
+                className="w-full px-3 py-1.5 text-xs border border-slate-200 rounded-md"
+              />
             </div>
 
             {payModalAnchor.currency !== tenant.currency && (
@@ -1338,48 +1536,83 @@ export const InvoicesWorkspace: React.FC<InvoicesWorkspaceProps> = ({
 
             <div className="space-y-2">
               <div className="text-xs font-semibold text-slate-800">
-                Allocate Across Open Invoices for {payModalAnchor.customerName}
+                Allocate Payment Bit Across Open Invoices for {payModalAnchor.customerName}
               </div>
               <div className="border border-slate-200 rounded-md divide-y divide-slate-100 max-h-60 overflow-y-auto">
                 {modalEligibleInvoices.map((inv) => {
                   const openBal = Math.max(0, Number((inv.totalDue - inv.paidAmount).toFixed(2)));
+                  const allocatedNow = Math.min(openBal, Math.max(0, Number(payForm.allocations[inv.id]) || 0));
+                  const afterBal = Math.max(0, Number((openBal - allocatedNow).toFixed(2)));
+                  const setPct = (pct: number) =>
+                    setPayForm({
+                      ...payForm,
+                      allocations: {
+                        ...payForm.allocations,
+                        [inv.id]: Number((openBal * pct).toFixed(2)),
+                      },
+                    });
                   return (
-                    <div key={inv.id} className="p-3 flex items-center justify-between gap-3 text-xs">
-                      <div>
+                    <div key={inv.id} className="p-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+                      <div className="space-y-0.5">
                         <div className="font-mono-nums font-semibold text-slate-900">{inv.invoiceNo}</div>
-                        <div className="text-slate-500">
-                          Due {inv.dueDate} · Open: {formatMoney(openBal, inv.currency)}
+                        <div className="text-slate-500 font-mono-nums">
+                          Open: {formatMoney(openBal, inv.currency)} · After bit:{' '}
+                          <span className="font-semibold text-slate-800">{formatMoney(afterBal, inv.currency)}</span>
                         </div>
                       </div>
-                      <input
-                        type="number"
-                        min={0}
-                        max={openBal}
-                        step="0.01"
-                        value={payForm.allocations[inv.id] ?? 0}
-                        onChange={(e) =>
-                          setPayForm({
-                            ...payForm,
-                            allocations: {
-                              ...payForm.allocations,
-                              [inv.id]: Math.min(openBal, Math.max(0, Number(e.target.value) || 0)),
-                            },
-                          })
-                        }
-                        className="w-32 px-2.5 py-1.5 text-xs font-mono-nums border border-slate-200 rounded text-right"
-                      />
+                      <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-1">
+                          {[
+                            { label: '25%', pct: 0.25 },
+                            { label: '50%', pct: 0.5 },
+                            { label: '75%', pct: 0.75 },
+                            { label: 'Full', pct: 1 },
+                          ].map((opt) => (
+                            <button
+                              key={opt.label}
+                              type="button"
+                              onClick={() => setPct(opt.pct)}
+                              className="px-2 py-1 text-[11px] font-medium border border-slate-200 rounded text-slate-700 hover:bg-slate-50"
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
+                        </div>
+                        <input
+                          type="number"
+                          min={0}
+                          max={openBal}
+                          step="0.01"
+                          value={payForm.allocations[inv.id] ?? 0}
+                          onChange={(e) =>
+                            setPayForm({
+                              ...payForm,
+                              allocations: {
+                                ...payForm.allocations,
+                                [inv.id]: Math.min(openBal, Math.max(0, Number(e.target.value) || 0)),
+                              },
+                            })
+                          }
+                          className="w-32 px-2.5 py-1.5 text-xs font-mono-nums border border-slate-200 rounded text-right"
+                        />
+                      </div>
                     </div>
                   );
                 })}
               </div>
             </div>
 
-            <div className="flex items-center justify-between pt-2 border-t border-slate-200">
-              <div className="text-xs text-slate-600">
-                Total Receipt:{' '}
-                <span className="font-mono-nums font-bold text-slate-950">
-                  {formatMoney(totalModalAllocation, payModalAnchor.currency)}
-                </span>
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-200">
+              <div className="text-xs text-slate-600 space-y-0.5">
+                <div>
+                  Total Receipt:{' '}
+                  <span className="font-mono-nums font-bold text-slate-950">
+                    {formatMoney(totalModalAllocation, payModalAnchor.currency)}
+                  </span>
+                </div>
+                <div className="text-[11px] font-mono-nums text-slate-500">
+                  Timestamp: {payForm.paymentDate} · {payForm.paymentTime}
+                </div>
               </div>
               <div className="flex items-center gap-2">
                 <button

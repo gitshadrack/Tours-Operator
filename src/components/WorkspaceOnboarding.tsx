@@ -28,15 +28,6 @@ interface WorkspaceOnboardingProps {
   onCancelRegister?: () => void;
 }
 
-const TENANT_DEMO_ACCOUNTS = [
-  { label: 'Aloha Tours (Admin)', username: 'aloha_admin', roleHint: 'Tenant · Pro Plan' },
-  { label: 'Savannah Trails (Admin)', username: 'savannah_admin', roleHint: 'Tenant · Starter Plan' },
-  { label: 'Kilimanjaro Peaks (Admin)', username: 'kili_admin', roleHint: 'Expired Lockout Demo' },
-  { label: 'Reservations Desk', username: 'reservations', roleHint: 'Sample Staff · Aloha' },
-  { label: 'Accounts Desk', username: 'accounts', roleHint: 'Sample Finance · Aloha' },
-  { label: 'Client Portal Demo', username: 'client_demo', roleHint: 'Client Self-Service' },
-] as const;
-
 export const WorkspaceOnboarding: React.FC<WorkspaceOnboardingProps> = ({
   initialMode = 'login',
   sessionNotice = null,
@@ -92,7 +83,7 @@ export const WorkspaceOnboarding: React.FC<WorkspaceOnboardingProps> = ({
   const [poBoxAddress, setPoBoxAddress] = useState('');
   const [taxPin, setTaxPin] = useState('');
   const [selectedPackageId, setSelectedPackageId] = useState<string>('growth');
-  const [seedSampleData, setSeedSampleData] = useState(true);
+  const [seedSampleData, setSeedSampleData] = useState(false);
 
   const [adminPrefix, setAdminPrefix] = useState('Mr.');
   const [adminFirstName, setAdminFirstName] = useState('');
@@ -133,12 +124,6 @@ export const WorkspaceOnboarding: React.FC<WorkspaceOnboardingProps> = ({
       return;
     }
     await performLogin(username, password, rememberMe);
-  };
-
-  const handleDemoLogin = async (demoUsername: string) => {
-    setUsername(demoUsername);
-    setPassword('123456');
-    await performLogin(demoUsername, '123456', rememberMe);
   };
 
   const handleRegisterBusiness = async (e: React.FormEvent) => {
@@ -610,31 +595,6 @@ export const WorkspaceOnboarding: React.FC<WorkspaceOnboardingProps> = ({
               {loggingIn ? 'Signing in...' : 'Login'}
             </button>
           </form>
-
-          {/* Quick Demo Credentials Bar */}
-          <div className="pt-4 border-t border-slate-100 space-y-3">
-            <div className="flex items-center justify-between text-[11px] text-slate-500">
-              <span className="font-semibold text-slate-700">Quick Demo Sign-In</span>
-              <span className="font-mono-nums">Pass: 123456</span>
-            </div>
-
-            <div className="grid grid-cols-2 gap-2">
-              {TENANT_DEMO_ACCOUNTS.map((acc) => (
-                <button
-                  key={acc.username}
-                  type="button"
-                  disabled={loggingIn}
-                  onClick={() => void handleDemoLogin(acc.username)}
-                  className="text-left px-2.5 py-2 rounded-md border border-slate-200 bg-stone-50 hover:border-emerald-700 hover:bg-emerald-50/40 transition-colors disabled:opacity-50"
-                >
-                  <div className="text-xs font-semibold text-slate-900 truncate">{acc.label}</div>
-                  <div className="text-[11px] text-slate-500 font-mono-nums truncate">
-                    {acc.username} · {acc.roleHint}
-                  </div>
-                </button>
-              ))}
-            </div>
-          </div>
 
           <div className="pt-4 border-t border-slate-100 flex items-center justify-between gap-3 text-xs">
             <span className="text-slate-500">New tour operator company?</span>

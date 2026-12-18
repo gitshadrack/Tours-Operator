@@ -19,6 +19,7 @@ import {
   Invoice,
   LedgerAdjustment,
   Payment,
+  PaymentMethod,
   Tenant,
   TripExpense,
   UserRole,
@@ -46,6 +47,7 @@ interface ReportsHubViewProps {
   adjustments: LedgerAdjustment[];
   initialReportId?: ReportId;
   initialContactId?: string | null;
+  initialPaymentMethodFilter?: 'ALL' | PaymentMethod;
   onReportChange?: (reportId: ReportId) => void;
   onOpenInvoice: (invoiceId: string) => void;
   onOpenVoucher: (voucherId: string) => void;
@@ -75,6 +77,7 @@ export const ReportsHubView: React.FC<ReportsHubViewProps> = ({
   adjustments,
   initialReportId = 'hub',
   initialContactId = null,
+  initialPaymentMethodFilter = 'ALL',
   onReportChange,
   onOpenInvoice,
   onOpenVoucher,
@@ -403,6 +406,7 @@ export const ReportsHubView: React.FC<ReportsHubViewProps> = ({
             payments={payments}
             bookings={bookings}
             adjustments={adjustments}
+            initialMethodFilter={initialPaymentMethodFilter}
             drilldown={drilldown}
             onRefresh={onRefresh}
           />
