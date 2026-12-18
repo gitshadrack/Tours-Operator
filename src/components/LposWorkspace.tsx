@@ -20,6 +20,7 @@ import {
   Contact,
   convertCurrencyAmount,
   CurrencyCode,
+  formatDocumentNumber,
   formatMoney,
   getDefaultFxRate,
   LocalPurchaseOrder,
@@ -98,14 +99,23 @@ export const LposWorkspace: React.FC<LposWorkspaceProps> = ({
 
   const selectedLpo = useMemo(() => lpos.find((l) => l.id === selectedId) || null, [lpos, selectedId]);
 
-  const nextLpoNumber = useMemo(() => `LPO-${5001 + lpos.length}`, [lpos.length]);
+  const nextLpoNumber = useMemo(
+    () =>
+      formatDocumentNumber({
+        docType: 'lpo',
+        tenant,
+        existingNumbers: lpos.map((l) => l.lpoNo),
+        branchCode: activeBranchCode || tenant.businessUnits[0]?.code || 'HQ',
+      }),
+    [lpos, tenant, activeBranchCode]
+  );
 
   const buildInitialForm = (lpo: LocalPurchaseOrder | null) => {
     if (!lpo) {
       const today = new Date().toISOString().slice(0, 10);
       const valid = new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10);
       return {
-        branchCode: activeBranchCode || 'ATS',
+        branchCode: activeBranchCode || tenant.businessUnits[0]?.code || 'HQ',
         lpoNo: nextLpoNumber,
         category: 'supplier_po' as LpoCategory,
         status: 'Draft' as LpoStatus,
@@ -158,11 +168,17 @@ export const LposWorkspace: React.FC<LposWorkspaceProps> = ({
 
   useEffect(() => {
     if (!prefillBooking) return;
+    const br = prefillBooking.branchCode || activeBranchCode || tenant.businessUnits[0]?.code || 'HQ';
     setSelectedId('new');
     setViewMode('edit');
     setForm({
-      branchCode: prefillBooking.branchCode || activeBranchCode || 'ATS',
-      lpoNo: `LPO-${5001 + lpos.length}`,
+      branchCode: br,
+      lpoNo: formatDocumentNumber({
+        docType: 'lpo',
+        tenant,
+        existingNumbers: lpos.map((l) => l.lpoNo),
+        branchCode: br,
+      }),
       category: 'supplier_po',
       status: 'Approved',
       bookingId: prefillBooking.id,
@@ -194,7 +210,7 @@ export const LposWorkspace: React.FC<LposWorkspaceProps> = ({
       authorizedBy: userDisplayName || 'Reservations & Procurement Desk',
     });
     onClearPrefill?.();
-  }, [prefillBooking, activeBranchCode, lpos.length, tenant.currency, userDisplayName, onClearPrefill]);
+  }, [prefillBooking, activeBranchCode, lpos, tenant, userDisplayName, onClearPrefill]);
 
   useEffect(() => {
     if (!focusLpoId) return;
@@ -220,7 +236,7 @@ export const LposWorkspace: React.FC<LposWorkspaceProps> = ({
     setForm({
       ...base,
       category,
-      lpoNo: category === 'supplier_po' ? `LPO-${5001 + lpos.length}` : '',
+      lpoNo: nextLpoNumber,
       paymentTerms:
         category === 'client_lpo'
           ? '50% Advance Deposit, Balance 7 Days Prior to Safari'
@@ -839,13 +855,32 @@ export const LposWorkspace: React.FC<LposWorkspaceProps> = ({
               {/* Header Identifiers */}
               <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">LPO Number *</label>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="block text-xs font-medium text-slate-700">LPO Number *</label>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setForm((prev) => ({
+                          ...prev,
+                          lpoNo: formatDocumentNumber({
+                            docType: 'lpo',
+                            tenant,
+                            existingNumbers: lpos.map((l) => l.lpoNo),
+                            branchCode: prev.branchCode,
+                          }),
+                        }))
+                      }
+                      className="text-[11px] font-medium text-emerald-800 hover:underline"
+                    >
+                      Auto No.
+                    </button>
+                  </div>
                   <input
                     type="text"
                     required
                     value={form.lpoNo}
                     onChange={(e) => setForm({ ...form, lpoNo: e.target.value })}
-                    placeholder="e.g. LPO-5001"
+                    placeholder={nextLpoNumber}
                     className="w-full px-3 py-2 text-sm font-mono-nums border border-slate-200 rounded-md"
                   />
                 </div>

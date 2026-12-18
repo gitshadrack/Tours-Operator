@@ -11,7 +11,17 @@ import {
   VoucherCopyEdition,
 } from '../types';
 
-export const LOGO_ASSET_PATH = '/src/assets/images/aloha_leopard_logo_1797438975698.jpg';
+export const ALOHA_LOGO_PATH = '/src/assets/images/aloha_leopard_logo_1797438975698.jpg';
+export const DEFAULT_AGENCY_LOGO_PATH = '/pwa-192x192.png';
+export const LOGO_ASSET_PATH = DEFAULT_AGENCY_LOGO_PATH;
+
+export function getTenantLogoPath(tenantId?: string | null): string {
+  return tenantId === 'aloha_ats' ? ALOHA_LOGO_PATH : DEFAULT_AGENCY_LOGO_PATH;
+}
+
+function pdfImageFormat(dataUrl: string): 'PNG' | 'JPEG' {
+  return dataUrl.startsWith('data:image/png') ? 'PNG' : 'JPEG';
+}
 
 async function loadImageAsDataUrl(url: string): Promise<string | null> {
   try {
@@ -31,27 +41,27 @@ async function loadImageAsDataUrl(url: string): Promise<string | null> {
 
 export async function exportInvoiceToPdf(invoice: Invoice): Promise<void> {
   const doc = new jsPDF({ unit: 'mm', format: 'a4' });
-  const logoData = await loadImageAsDataUrl(LOGO_ASSET_PATH);
+  const logoData = await loadImageAsDataUrl(getTenantLogoPath(invoice.tenantId));
 
   const pageWidth = 210;
   const left = 22;
   const right = pageWidth - 22;
 
   if (logoData) {
-    doc.addImage(logoData, 'JPEG', left, 16, 26, 26);
+    doc.addImage(logoData, pdfImageFormat(logoData), left, 16, 26, 26);
   }
 
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(22);
   doc.setTextColor(15, 23, 42);
-  doc.text(invoice.agencySnapshot.name || 'Aloha Tours & Safaris', 56, 29);
+  doc.text(invoice.agencySnapshot.name || 'Tours & Travels Agency', 56, 29);
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(9.5);
   doc.setTextColor(51, 65, 85);
-  doc.text(invoice.agencySnapshot.address || 'P.O. Box 10248 - 00100, Nairobi, KENYA.', 108, 35, { align: 'center' });
-  doc.text(`Telephone: ${invoice.agencySnapshot.phone || '020 4408283 / 020 2716992.'}`, 108, 40, { align: 'center' });
-  doc.text(invoice.agencySnapshot.email || 'Info@alohasafaris.com', 108, 45, { align: 'center' });
+  doc.text(invoice.agencySnapshot.address || '-', 108, 35, { align: 'center' });
+  doc.text(`Telephone: ${invoice.agencySnapshot.phone || '-'}`, 108, 40, { align: 'center' });
+  doc.text(invoice.agencySnapshot.email || '-', 108, 45, { align: 'center' });
 
   doc.setDrawColor(203, 213, 225);
   doc.setLineWidth(0.3);
@@ -175,9 +185,9 @@ export async function exportInvoiceToPdf(invoice: Invoice): Promise<void> {
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(10);
   doc.setTextColor(15, 23, 42);
-  doc.text(invoice.agencySnapshot.legalName || 'Aloha Tours & Safaris Ltd.', 158, sigY + 5.5, { align: 'center' });
+  doc.text(invoice.agencySnapshot.legalName || invoice.agencySnapshot.name || 'Authorized Signatory', 158, sigY + 5.5, { align: 'center' });
 
-  doc.save(`${invoice.invoiceNo}.pdf`);
+  doc.save(`${invoice.invoiceNo.replace(/[^a-zA-Z0-9_-]/g, '_')}.pdf`);
 }
 
 function renderVoucherPage(
@@ -201,9 +211,9 @@ function renderVoucherPage(
   const left = 16;
   const right = pageWidth - 16;
 
-  const brandWords = tenant.name.split(' ');
-  const topTitle = brandWords[0] || 'Aloha';
-  const subTitle = brandWords.slice(1).join(' ') || 'Tours & Safaris';
+  const brandWords = (tenant.name || 'Tours & Travels Agency').split(' ');
+  const topTitle = brandWords[0] || 'Tours';
+  const subTitle = brandWords.slice(1).join(' ') || 'Travels & Operations';
 
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(18);
@@ -211,7 +221,7 @@ function renderVoucherPage(
   doc.text(topTitle, pageWidth / 2, 16, { align: 'center' });
 
   if (logoData) {
-    doc.addImage(logoData, 'JPEG', pageWidth / 2 - 11, 18, 22, 22);
+    doc.addImage(logoData, pdfImageFormat(logoData), pageWidth / 2 - 11, 18, 22, 22);
   }
 
   doc.setFont('times', 'bold');
@@ -406,18 +416,19 @@ export async function exportVoucherToPdf(
   triplicateSet = false
 ): Promise<void> {
   const doc = new jsPDF({ unit: 'mm', format: 'a4' });
-  const logoData = await loadImageAsDataUrl(LOGO_ASSET_PATH);
+  const logoData = await loadImageAsDataUrl(getTenantLogoPath(tenant.id));
 
+  const safeVNo = voucher.voucherNo.replace(/[^a-zA-Z0-9_-]/g, '_');
   if (triplicateSet) {
     renderVoucherPage(doc, voucher, tenant, logoData, 'WHITE');
     doc.addPage();
     renderVoucherPage(doc, voucher, tenant, logoData, 'BLUE');
     doc.addPage();
     renderVoucherPage(doc, voucher, tenant, logoData, 'YELLOW');
-    doc.save(`Voucher_${voucher.voucherNo}_Triplicate_Set.pdf`);
+    doc.save(`Voucher_${safeVNo}_Triplicate_Set.pdf`);
   } else {
     renderVoucherPage(doc, voucher, tenant, logoData, voucher.copyEdition);
-    doc.save(`Voucher_${voucher.voucherNo}_${voucher.copyEdition}.pdf`);
+    doc.save(`Voucher_${safeVNo}_${voucher.copyEdition}.pdf`);
   }
 }
 
@@ -430,13 +441,13 @@ export async function exportStatementToPdf(
   dateTo: string
 ): Promise<void> {
   const doc = new jsPDF({ unit: 'mm', format: 'a4' });
-  const logoData = await loadImageAsDataUrl(LOGO_ASSET_PATH);
+  const logoData = await loadImageAsDataUrl(getTenantLogoPath(tenant.id));
 
   const left = 18;
   const right = 192;
 
   if (logoData) {
-    doc.addImage(logoData, 'JPEG', left, 14, 20, 20);
+    doc.addImage(logoData, pdfImageFormat(logoData), left, 14, 20, 20);
   }
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(16);
@@ -497,20 +508,20 @@ export async function exportStatementToPdf(
 
 export async function exportLpoToPdf(lpo: LocalPurchaseOrder, tenant: Tenant): Promise<void> {
   const doc = new jsPDF({ unit: 'mm', format: 'a4' });
-  const logoData = await loadImageAsDataUrl(LOGO_ASSET_PATH);
+  const logoData = await loadImageAsDataUrl(getTenantLogoPath(tenant.id));
 
   const pageWidth = 210;
   const left = 18;
   const right = pageWidth - 18;
 
   if (logoData) {
-    doc.addImage(logoData, 'JPEG', left, 14, 22, 22);
+    doc.addImage(logoData, pdfImageFormat(logoData), left, 14, 22, 22);
   }
 
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(18);
   doc.setTextColor(15, 23, 42);
-  doc.text(tenant.name || 'Tour Operator ERP', 46, 22);
+  doc.text(tenant.name || 'Tours & Travels Agency Operations', 46, 22);
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(9);

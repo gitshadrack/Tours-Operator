@@ -469,6 +469,29 @@ export function apiSuperadminDeleteTenant(
   });
 }
 
+export interface SuperadminResetTenantPayload {
+  removeSecondaryUsers: boolean;
+  resetAdminPassword?: string;
+  clearSubscriptionHistory: boolean;
+  resetDocumentCounters: boolean;
+  seedSampleData: boolean;
+}
+
+export function apiSuperadminResetTenant(
+  tenantId: string,
+  payload: SuperadminResetTenantPayload
+): Promise<{
+  reset: boolean;
+  tenant: Tenant;
+  adminUser: ErpUser | null;
+  erasedCounts: Record<string, number>;
+}> {
+  return apiFetch(`/api/superadmin/tenants/${encodeURIComponent(tenantId)}/reset`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
 export function apiSuperadminCreatePackage(
   payload: PackageInputPayload
 ): Promise<{ package: SubscriptionPackage }> {

@@ -25,6 +25,7 @@ import {
   CurrencyCode,
   DEFAULT_DISPATCH,
   DispatchStatus,
+  formatDocumentNumber,
   formatMoney,
   generateSafeId,
   getDefaultFxRate,
@@ -121,8 +122,13 @@ export const BookingsWorkspace: React.FC<BookingsWorkspaceProps> = ({
   const docQuotaReached = tenant.monthlyDocLimit > 0 && monthlyDocsUsed >= tenant.monthlyDocLimit;
 
   const [form, setForm] = useState({
-    branchCode: activeBranchCode || 'ATS',
-    bookingRef: `${activeBranchCode || 'ATS'}-BK-${1040 + bookings.length}`,
+    branchCode: activeBranchCode || tenant.businessUnits[0]?.code || 'HQ',
+    bookingRef: formatDocumentNumber({
+      docType: 'booking',
+      tenant,
+      existingNumbers: bookings.map((b) => b.bookingRef),
+      branchCode: activeBranchCode || tenant.businessUnits[0]?.code || 'HQ',
+    }),
     clientId: '',
     clientName: '',
     clientEmail: '',
@@ -159,9 +165,15 @@ export const BookingsWorkspace: React.FC<BookingsWorkspaceProps> = ({
   const openCreate = () => {
     setEditingBooking(null);
     setFeedback(null);
+    const br = activeBranchCode || tenant.businessUnits[0]?.code || 'HQ';
     setForm({
-      branchCode: activeBranchCode || 'ATS',
-      bookingRef: `${activeBranchCode || 'ATS'}-BK-${1040 + bookings.length}`,
+      branchCode: br,
+      bookingRef: formatDocumentNumber({
+        docType: 'booking',
+        tenant,
+        existingNumbers: bookings.map((b) => b.bookingRef),
+        branchCode: br,
+      }),
       clientId: clientContacts[0]?.id || '',
       clientName: clientContacts[0]?.name || '',
       clientEmail: clientContacts[0]?.email || '',

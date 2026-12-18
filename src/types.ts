@@ -101,6 +101,24 @@ export interface BusinessUnit {
   voucherPrefix: string;
 }
 
+export type InitialsPlacement = 'suffix' | 'prefix' | 'none';
+
+export interface DocumentNumberingPreferences {
+  companyInitials: string;
+  initialsPlacement: InitialsPlacement;
+  separator: '-' | '/';
+  includeBranchCode: boolean;
+  invoicePrefix: string;
+  invoiceNextNumber: number;
+  lpoPrefix: string;
+  lpoNextNumber: number;
+  voucherPrefix: string;
+  voucherNextNumber: number;
+  bookingPrefix: string;
+  bookingNextNumber: number;
+  zeroPadDigits: number;
+}
+
 export interface SubscriptionPlanSpec {
   id: string;
   name: string;
@@ -179,6 +197,7 @@ export interface Tenant {
   maxUsers: number; // 0 = unlimited
   monthlyDocLimit: number; // 0 = unlimited
   enabledModules: PackageModules;
+  documentNumbering?: DocumentNumberingPreferences;
   trialEndsAt: string;
   currentPeriodEnd: string;
   ownerUid: string;
@@ -708,7 +727,7 @@ export function canAccessSection(
 
 export const FIELD_LIMITS = {
   ID_PATTERN: /^[a-zA-Z0-9_-]+$/,
-  DOC_NO_PATTERN: /^[A-Za-z0-9_-]+$/,
+  DOC_NO_PATTERN: /^[A-Za-z0-9_/-]+$/,
   MAX_INVOICE_NO: 40,
   MAX_DATE: 20,
   MAX_LPO: 60,
@@ -719,6 +738,138 @@ export const FIELD_LIMITS = {
   MAX_LINE_ITEMS: 25,
   MAX_SPECIAL_REQ: 800,
 };
+
+export function deriveCompanyInitials(companyName: string): string {
+  if (!companyName || typeof companyName !== 'string') return 'ORG';
+  const stopWords = new Set(['ltd', 'limited', 'inc', 'llc', 'co', 'plc', 'corp', 'the', 'and', 'of']);
+  const cleaned = companyName.replace(/[^a-zA-Z0-9\s]/g, ' ').trim();
+  const words = cleaned
+    .split(/\s+/)
+    .filter((w) => w.length > 0 && !stopWords.has(w.toLowerCase()));
+  if (words.length >= 2) {
+    return words
+      .slice(0, 5)
+      .map((w) => w[0].toUpperCase())
+      .join('');
+  }
+  if (words.length === 1) {
+    return words[0].slice(0, 3).toUpperCase();
+  }
+  return 'ORG';
+}
+
+export function getEffectiveDocumentNumbering(
+  tenant?: Pick<Tenant, 'name' | 'documentNumbering'> | null
+): DocumentNumberingPreferences {
+  const derived = deriveCompanyInitials(tenant?.name || 'Agency');
+  const raw = tenant?.documentNumbering;
+  const sanitizeInitials = (val: unknown) =>
+    typeof val === 'string' && val.trim()
+      ? val.trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8) || derived
+      : derived;
+  const sanitizePrefix = (val: unknown, fallback: string) =>
+    typeof val === 'string' && val.trim()
+      ? val.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '').replace(/[-_]+$/g, '').slice(0, 12) || fallback
+      : fallback;
+
+  return {
+    companyInitials: sanitizeInitials(raw?.companyInitials),
+    initialsPlacement:
+      raw?.initialsPlacement === 'prefix' || raw?.initialsPlacement === 'none' || raw?.initialsPlacement === 'suffix'
+        ? raw.initialsPlacement
+        : 'suffix',
+    separator: raw?.separator === '/' ? '/' : '-',
+    includeBranchCode: Boolean(raw?.includeBranchCode),
+    invoicePrefix: sanitizePrefix(raw?.invoicePrefix, 'INV'),
+    invoiceNextNumber: Math.max(1, Math.floor(Number(raw?.invoiceNextNumber) || 1)),
+    lpoPrefix: sanitizePrefix(raw?.lpoPrefix, 'LPO'),
+    lpoNextNumber: Math.max(1, Math.floor(Number(raw?.lpoNextNumber) || 1)),
+    voucherPrefix: sanitizePrefix(raw?.voucherPrefix, 'VCH'),
+    voucherNextNumber: Math.max(1, Math.floor(Number(raw?.voucherNextNumber) || 1)),
+    bookingPrefix: sanitizePrefix(raw?.bookingPrefix, 'BK'),
+    bookingNextNumber: Math.max(1, Math.floor(Number(raw?.bookingNextNumber) || 1)),
+    zeroPadDigits:
+      raw?.zeroPadDigits !== undefined
+        ? Math.min(6, Math.max(0, Math.floor(Number(raw.zeroPadDigits) || 0)))
+        : 4,
+  };
+}
+
+export function extractSequenceNumber(docNo: string): number {
+  if (!docNo || typeof docNo !== 'string') return 0;
+  const numParts = docNo
+    .trim()
+    .split(/[-/\s]+/)
+    .filter((part) => /^\d+$/.test(part));
+  if (numParts.length > 0) {
+    const parsed = Number(numParts[numParts.length - 1]);
+    return Number.isFinite(parsed) && parsed < 10_000_000 ? parsed : 0;
+  }
+  const trailingMatch = /(\d+)$/.exec(docNo.trim());
+  if (trailingMatch) {
+    const parsed = Number(trailingMatch[1]);
+    return Number.isFinite(parsed) && parsed < 10_000_000 ? parsed : 0;
+  }
+  return 0;
+}
+
+export function formatDocumentNumber(params: {
+  docType: 'invoice' | 'lpo' | 'voucher' | 'booking';
+  tenant?: Pick<Tenant, 'name' | 'documentNumbering'> | null;
+  existingNumbers?: string[];
+  branchCode?: string;
+  sequenceOverride?: number;
+}): string {
+  const prefs = getEffectiveDocumentNumbering(params.tenant);
+  let prefix = prefs.invoicePrefix;
+  let minNext = prefs.invoiceNextNumber;
+  if (params.docType === 'lpo') {
+    prefix = prefs.lpoPrefix;
+    minNext = prefs.lpoNextNumber;
+  } else if (params.docType === 'voucher') {
+    prefix = prefs.voucherPrefix;
+    minNext = prefs.voucherNextNumber;
+  } else if (params.docType === 'booking') {
+    prefix = prefs.bookingPrefix;
+    minNext = prefs.bookingNextNumber;
+  }
+
+  let seq = minNext;
+  if (typeof params.sequenceOverride === 'number' && params.sequenceOverride > 0) {
+    seq = Math.floor(params.sequenceOverride);
+  } else if (params.existingNumbers && params.existingNumbers.length > 0) {
+    let maxExisting = 0;
+    for (const raw of params.existingNumbers) {
+      const n = extractSequenceNumber(raw);
+      if (n > maxExisting) maxExisting = n;
+    }
+    seq = Math.max(minNext, maxExisting + 1);
+  }
+
+  const seqStr = prefs.zeroPadDigits > 0 ? String(seq).padStart(prefs.zeroPadDigits, '0') : String(seq);
+  const sep = prefs.separator;
+  const cleanBranch =
+    prefs.includeBranchCode && params.branchCode
+      ? params.branchCode.trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8)
+      : '';
+  const initials = prefs.initialsPlacement !== 'none' ? prefs.companyInitials : '';
+
+  const parts: string[] = [];
+  if (prefs.initialsPlacement === 'prefix' && initials) {
+    parts.push(initials);
+  }
+  if (cleanBranch && (cleanBranch !== initials || prefs.initialsPlacement === 'none')) {
+    parts.push(cleanBranch);
+  }
+  if (prefix) {
+    parts.push(prefix);
+  }
+  parts.push(seqStr);
+  if (prefs.initialsPlacement === 'suffix' && initials) {
+    parts.push(initials);
+  }
+  return parts.join(sep);
+}
 
 export const DEFAULT_DISPATCH: BookingDispatch = {
   driverName: '',

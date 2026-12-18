@@ -9,6 +9,7 @@ import type {
   Booking,
   BookingRequest,
   CurrencyCode,
+  DocumentNumberingPreferences,
   ErpUser,
   Invoice,
   MonthlyEarningsPoint,
@@ -25,6 +26,7 @@ import type {
   UserRole,
   YearlyEarningsPoint,
 } from './src/types.ts';
+import { getEffectiveDocumentNumbering } from './src/types.ts';
 import {
   addDaysIso,
   computeEndDateForInterval,
@@ -320,7 +322,7 @@ function getSmtpConfig() {
   const user = process.env.SMTP_USER?.trim();
   const pass = process.env.SMTP_PASS?.trim();
   const port = Number(process.env.SMTP_PORT || '587');
-  const from = process.env.SMTP_FROM?.trim() || 'SafariLedger SaaS <billing@safariledger.io>';
+  const from = process.env.SMTP_FROM?.trim() || 'Tours & Travels Agency Operations <support@toursagencyops.com>';
   const configured = Boolean(host && user && pass);
   return { configured, host, user, pass, port, from };
 }
@@ -685,6 +687,7 @@ app.post('/api/auth/register-business', (req: Request, res: Response) => {
     maxUsers: pkg.maxUsers,
     monthlyDocLimit: pkg.maxMonthlyDocs,
     enabledModules: { ...pkg.modules },
+    documentNumbering: getEffectiveDocumentNumbering({ name: name.trim() }),
     trialEndsAt: trialEnd,
     currentPeriodEnd: trialEnd,
     ownerUid: adminId,
@@ -1023,6 +1026,7 @@ app.post('/api/superadmin/tenants', requireAuth, requireSuperadmin, (req: Authed
     maxUsers: pkg.maxUsers,
     monthlyDocLimit: pkg.maxMonthlyDocs,
     enabledModules: { ...pkg.modules },
+    documentNumbering: getEffectiveDocumentNumbering({ name: name.trim() }),
     trialEndsAt: cleanStatus === 'Trial' ? endDate : today,
     currentPeriodEnd: endDate,
     ownerUid: adminId,
@@ -1286,6 +1290,7 @@ app.delete(
       db.contacts,
       db.bookings,
       db.bookingRequests,
+      db.lpos,
       db.vouchers,
       db.invoices,
       db.payments,
@@ -1296,6 +1301,7 @@ app.delete(
       db.subscriptionInvoices,
     ];
     for (const col of collections) {
+      if (!col) continue;
       for (const [key, item] of Object.entries(col)) {
         if ((item as { tenantId?: string }).tenantId === tid) {
           delete col[key];
@@ -1304,6 +1310,152 @@ app.delete(
     }
     saveDb(db);
     res.json({ deleted: true, tenantId: tid });
+  }
+);
+
+// Superadmin: Reset Tenant Account & Erase Operational Data (Start Afresh After Demo)
+app.post(
+  '/api/superadmin/tenants/:tenantId/reset',
+  requireAuth,
+  requireSuperadmin,
+  (req: AuthedRequest, res: Response) => {
+    const db = getDb();
+    const tid = req.params.tenantId;
+    const tenant = tid !== PLATFORM_TENANT_ID ? db.tenants[tid] : undefined;
+    if (!tenant) {
+      res.status(404).json({ error: 'Business tenant not found.' });
+      return;
+    }
+
+    const {
+      removeSecondaryUsers = true,
+      resetAdminPassword = '',
+      clearSubscriptionHistory = false,
+      resetDocumentCounters = true,
+      seedSampleData = false,
+    } = (req.body ?? {}) as {
+      removeSecondaryUsers?: boolean;
+      resetAdminPassword?: string;
+      clearSubscriptionHistory?: boolean;
+      resetDocumentCounters?: boolean;
+      seedSampleData?: boolean;
+    };
+
+    const trimmedPass = typeof resetAdminPassword === 'string' ? resetAdminPassword.trim() : '';
+    if (trimmedPass && trimmedPass.length < 6) {
+      res.status(400).json({ error: 'New Tenant Admin password must be at least 6 characters.' });
+      return;
+    }
+
+    const tenantUsers = Object.values(db.users).filter((u) => u.tenantId === tid);
+    const primaryAdmin =
+      (tenant.ownerUid && db.users[tenant.ownerUid]?.tenantId === tid ? db.users[tenant.ownerUid] : undefined) ||
+      tenantUsers.find((u) => u.role === 'admin') ||
+      tenantUsers[0];
+
+    const erasedCounts: Record<string, number> = {
+      contacts: 0,
+      bookings: 0,
+      bookingRequests: 0,
+      lpos: 0,
+      vouchers: 0,
+      invoices: 0,
+      payments: 0,
+      tripExpenses: 0,
+      adjustments: 0,
+      emailLogs: 0,
+      secondaryUsers: 0,
+      subscriptionHistory: 0,
+    };
+
+    const operationalCollections: Array<[keyof typeof erasedCounts, Record<string, unknown> | undefined]> = [
+      ['contacts', db.contacts],
+      ['bookings', db.bookings],
+      ['bookingRequests', db.bookingRequests],
+      ['lpos', db.lpos],
+      ['vouchers', db.vouchers],
+      ['invoices', db.invoices],
+      ['payments', db.payments],
+      ['tripExpenses', db.tripExpenses],
+      ['adjustments', db.adjustments],
+      ['emailLogs', db.emailLogs],
+    ];
+
+    for (const [label, col] of operationalCollections) {
+      if (!col) continue;
+      for (const [key, item] of Object.entries(col)) {
+        if ((item as { tenantId?: string }).tenantId === tid) {
+          delete col[key];
+          erasedCounts[label] += 1;
+        }
+      }
+    }
+
+    if (removeSecondaryUsers) {
+      for (const u of tenantUsers) {
+        if (primaryAdmin && u.id === primaryAdmin.id) continue;
+        delete db.users[u.id];
+        erasedCounts.secondaryUsers += 1;
+      }
+    }
+
+    if (clearSubscriptionHistory) {
+      for (const col of [db.subscriptionTransactions, db.subscriptionInvoices]) {
+        if (!col) continue;
+        for (const [key, item] of Object.entries(col)) {
+          if ((item as { tenantId?: string }).tenantId === tid) {
+            delete col[key];
+            erasedCounts.subscriptionHistory += 1;
+          }
+        }
+      }
+    }
+
+    const nowIso = new Date().toISOString();
+    if (primaryAdmin) {
+      primaryAdmin.isActive = true;
+      primaryAdmin.role = 'admin';
+      primaryAdmin.permissions = defaultPermissionsForRole('admin');
+      primaryAdmin.allowedUnitCodes = ['ALL'];
+      if (trimmedPass) {
+        primaryAdmin.passwordHash = hashPassword(trimmedPass);
+      }
+      primaryAdmin.updatedAt = nowIso;
+    }
+
+    const currentPrefs = getEffectiveDocumentNumbering(tenant);
+    if (resetDocumentCounters) {
+      tenant.documentNumbering = {
+        ...currentPrefs,
+        invoiceNextNumber: 1,
+        lpoNextNumber: 1,
+        voucherNextNumber: 1,
+        bookingNextNumber: 1,
+      };
+    } else {
+      tenant.documentNumbering = currentPrefs;
+    }
+    tenant.updatedAt = nowIso;
+
+    if (seedSampleData && primaryAdmin) {
+      const sampleContactId = makeSafeId('cli_sample');
+      seedSampleTenantData(
+        db,
+        tenant,
+        primaryAdmin.id,
+        sampleContactId,
+        'bookings@clientagency.co.ke',
+        { bookingRefNum: '1001' }
+      );
+    }
+
+    saveDb(db);
+    res.json({
+      reset: true,
+      tenant,
+      adminUser: primaryAdmin ? sanitizeUser(primaryAdmin) : null,
+      erasedCounts,
+    });
   }
 );
 
@@ -2187,6 +2339,14 @@ app.patch('/api/erp/tenant', requireAuth, (req: AuthedRequest, res: Response) =>
       invoicePrefix: String(u.invoicePrefix || 'INV-').trim().slice(0, 20),
       voucherPrefix: String(u.voucherPrefix || 'VCH-').trim().slice(0, 20),
     }));
+  }
+  if (body.documentNumbering && typeof body.documentNumbering === 'object') {
+    tenant.documentNumbering = getEffectiveDocumentNumbering({
+      name: tenant.name,
+      documentNumbering: body.documentNumbering as DocumentNumberingPreferences,
+    });
+  } else if (!tenant.documentNumbering) {
+    tenant.documentNumbering = getEffectiveDocumentNumbering(tenant);
   }
 
   tenant.updatedAt = nowIso;

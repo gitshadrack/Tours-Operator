@@ -23,6 +23,10 @@ import type {
   UserRole,
   Voucher,
 } from '../src/types.ts';
+import {
+  formatDocumentNumber,
+  getEffectiveDocumentNumbering,
+} from '../src/types.ts';
 
 export interface StoredErpUser extends ErpUser {
   passwordHash: string;
@@ -70,9 +74,9 @@ export const DEFAULT_MODULES_FULL: PackageModules = {
 };
 
 export const DEFAULT_PLATFORM_SETTINGS: PlatformSettings = {
-  appName: 'SafariLedger SaaS ERP',
+  appName: 'Tours & Travels Agency Operations',
   logoUrl: '',
-  supportEmail: 'billing@safariledger.io',
+  supportEmail: 'support@toursagencyops.com',
   supportPhone: '+254 700 410 900',
   defaultCurrency: 'USD',
   gracePeriodDays: 3,
@@ -87,12 +91,12 @@ export const DEFAULT_PLATFORM_SETTINGS: PlatformSettings = {
 
 export const PLATFORM_TENANT: Tenant = {
   id: PLATFORM_TENANT_ID,
-  name: 'SafariLedger SaaS ERP',
-  legalName: 'SafariLedger Cloud Systems',
+  name: 'Tours & Travels Agency Operations',
+  legalName: 'Tours & Travels Agency Operations Platform',
   poBoxAddress: '',
   voucherAddress: '',
   phone: '+254 700 410 900',
-  email: 'billing@safariledger.io',
+  email: 'support@toursagencyops.com',
   taxPin: '',
   defaultClause: '',
   businessUnits: [],
@@ -110,7 +114,7 @@ export const PLATFORM_TENANT: Tenant = {
   trialEndsAt: '2099-12-31',
   currentPeriodEnd: '2099-12-31',
   ownerUid: SUPERADMIN_USER_ID,
-  ownerEmail: 'superadmin@safariledger.io',
+  ownerEmail: 'superadmin@toursagencyops.com',
 };
 
 const SESSION_SECRET_PATH = path.join(DATA_DIR, '.session-secret');
@@ -492,9 +496,36 @@ export function seedSampleTenantData(
   const clientName = options.clientName || 'African Horizons Travel Ltd.';
   const guestName = options.guestName || 'Dr. Elena Vance & Family';
   const bkNum = options.bookingRefNum || '1042';
-  const inv1No = options.invoiceNo || 'INV-2090';
-  const inv2No = options.secondInvoiceNo || 'INV-2091';
+  const bkSeq = Number(bkNum.replace(/\D/g, '') || 1);
+  const inv1No =
+    options.invoiceNo ||
+    formatDocumentNumber({
+      docType: 'invoice',
+      tenant,
+      branchCode,
+      sequenceOverride: 2090,
+    });
+  const inv2No =
+    options.secondInvoiceNo ||
+    formatDocumentNumber({
+      docType: 'invoice',
+      tenant,
+      branchCode,
+      sequenceOverride: 2091,
+    });
   const vchNo = options.voucherNo || '48675';
+  const supplierLpoNo = formatDocumentNumber({
+    docType: 'lpo',
+    tenant,
+    branchCode,
+    sequenceOverride: 5000 + bkSeq,
+  });
+  const clientLpoNo = formatDocumentNumber({
+    docType: 'lpo',
+    tenant,
+    branchCode,
+    sequenceOverride: bkSeq,
+  });
 
   const clientId = demoClientContactId;
   const supplierId = `sup_sarova_${tenantId}`;
@@ -629,7 +660,7 @@ export function seedSampleTenantData(
     invoiceNo: inv1No,
     issueDate: addDaysIso(today, -20),
     dueDate: pastDue,
-    lpoNo: `LPO-${bkNum}`,
+    lpoNo: clientLpoNo,
     customerName: clientName,
     customerEmail: demoClientEmail,
     customerAddress: 'P.O. Box 44210 - 00100, Westlands, Nairobi',
@@ -691,7 +722,7 @@ export function seedSampleTenantData(
     invoiceNo: inv2No,
     issueDate: today,
     dueDate: upcomingDue,
-    lpoNo: `LPO-${bkNum}-B`,
+    lpoNo: `${clientLpoNo}-B`,
     customerName: clientName,
     customerEmail: demoClientEmail,
     customerAddress: 'P.O. Box 44210 - 00100, Westlands, Nairobi',
@@ -790,7 +821,7 @@ export function seedSampleTenantData(
     id: lpoSupplierId,
     tenantId,
     branchCode,
-    lpoNo: `LPO-${5000 + Number(bkNum.replace(/\D/g, '') || 1)}`,
+    lpoNo: supplierLpoNo,
     category: 'supplier_po',
     status: 'Issued',
     bookingId,
@@ -833,7 +864,7 @@ export function seedSampleTenantData(
     id: lpoClientId,
     tenantId,
     branchCode,
-    lpoNo: `LPO-${bkNum}`,
+    lpoNo: clientLpoNo,
     category: 'client_lpo',
     status: 'Fulfilled',
     bookingId,
@@ -1305,6 +1336,12 @@ function ensurePlatformDefaults(db: ErpDatabase): boolean {
   if (!db.platformSettings) {
     db.platformSettings = { ...DEFAULT_PLATFORM_SETTINGS };
     changed = true;
+  } else if (db.platformSettings.appName === 'SafariLedger SaaS ERP') {
+    db.platformSettings.appName = DEFAULT_PLATFORM_SETTINGS.appName;
+    if (db.platformSettings.supportEmail === 'billing@safariledger.io') {
+      db.platformSettings.supportEmail = DEFAULT_PLATFORM_SETTINGS.supportEmail;
+    }
+    changed = true;
   }
   if (!db.packages || Object.keys(db.packages).length === 0) {
     db.packages = createDefaultPackages();
@@ -1348,6 +1385,10 @@ function ensurePlatformDefaults(db: ErpDatabase): boolean {
     }
     if (typeof t.maxUsers !== 'number') {
       t.maxUsers = pkg?.maxUsers ?? 12;
+      changed = true;
+    }
+    if (!t.documentNumbering) {
+      t.documentNumbering = getEffectiveDocumentNumbering(t);
       changed = true;
     }
     // Normalize legacy lowercase statuses if present from earlier store versions

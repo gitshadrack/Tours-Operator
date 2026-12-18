@@ -1,6 +1,6 @@
 import React from 'react';
 import { formatMoney, LocalPurchaseOrder, Tenant } from '../types';
-import { LOGO_ASSET_PATH } from '../utils/pdfExport';
+import { getTenantLogoPath } from '../utils/pdfExport';
 
 interface LpoPreviewDocumentProps {
   lpo: LocalPurchaseOrder;
@@ -16,7 +16,7 @@ export const LpoPreviewDocument: React.FC<LpoPreviewDocumentProps> = ({ lpo, ten
       <div className="flex flex-wrap items-start justify-between gap-6 pb-6 border-b border-slate-200">
         <div className="flex items-start gap-4 min-w-0">
           <img
-            src={LOGO_ASSET_PATH}
+            src={getTenantLogoPath(tenant.id)}
             alt={tenant.name}
             referrerPolicy="no-referrer"
             className="w-14 h-14 rounded-md object-contain border border-slate-200 p-1 bg-white shrink-0"

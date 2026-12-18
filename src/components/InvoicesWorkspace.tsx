@@ -27,6 +27,7 @@ import {
   convertCurrencyAmount,
   CurrencyCode,
   FIELD_LIMITS,
+  formatDocumentNumber,
   formatMoney,
   generateSafeId,
   getDefaultFxRate,
@@ -123,13 +124,19 @@ export const InvoicesWorkspace: React.FC<InvoicesWorkspaceProps> = ({
   const buildInitialForm = (inv: Invoice | null) => {
     const today = new Date().toISOString().slice(0, 10);
     const due = new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10);
+    const br = activeBranchCode || tenant.businessUnits[0]?.code || 'HQ';
     if (!inv) {
       return {
-        branchCode: activeBranchCode || 'ATS',
+        branchCode: br,
         invoiceType: 'Advance' as InvoiceType,
         bookingId: '',
         clientId: '',
-        invoiceNo: `${activeBranchCode === 'ATS' ? '' : `${activeBranchCode}-`}INV-${2091 + invoices.length}`,
+        invoiceNo: formatDocumentNumber({
+          docType: 'invoice',
+          tenant,
+          existingNumbers: invoices.map((i) => i.invoiceNo),
+          branchCode: br,
+        }),
         issueDate: today,
         dueDate: due,
         lpoNo: '',
@@ -170,13 +177,19 @@ export const InvoicesWorkspace: React.FC<InvoicesWorkspaceProps> = ({
     if (!prefillBooking) return;
     const matchedClient = clientContacts.find((c) => c.id === prefillBooking.clientId);
     const cur = matchedClient?.currency || tenant.currency;
+    const br = prefillBooking.branchCode || activeBranchCode || tenant.businessUnits[0]?.code || 'HQ';
     setSelectedId('new');
     setForm({
-      branchCode: prefillBooking.branchCode || activeBranchCode || 'ATS',
+      branchCode: br,
       invoiceType: 'Advance',
       bookingId: prefillBooking.id,
       clientId: prefillBooking.clientId,
-      invoiceNo: `INV-${2091 + invoices.length}`,
+      invoiceNo: formatDocumentNumber({
+        docType: 'invoice',
+        tenant,
+        existingNumbers: invoices.map((i) => i.invoiceNo),
+        branchCode: br,
+      }),
       issueDate: new Date().toISOString().slice(0, 10),
       dueDate: prefillBooking.balanceDueDate || new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10),
       lpoNo: prefillBooking.bookingRef,
@@ -197,18 +210,24 @@ export const InvoicesWorkspace: React.FC<InvoicesWorkspaceProps> = ({
       paidAmount: 0,
     });
     onClearPrefill?.();
-  }, [prefillBooking, activeBranchCode, clientContacts, invoices.length, tenant.currency, onClearPrefill]);
+  }, [prefillBooking, activeBranchCode, clientContacts, invoices, tenant, onClearPrefill]);
 
   useEffect(() => {
     if (!prefillLpo) return;
     const cur = prefillLpo.currency || tenant.currency;
+    const br = prefillLpo.branchCode || activeBranchCode || tenant.businessUnits[0]?.code || 'HQ';
     setSelectedId('new');
     setForm({
-      branchCode: prefillLpo.branchCode || activeBranchCode || 'ATS',
+      branchCode: br,
       invoiceType: 'Advance',
       bookingId: prefillLpo.bookingId || '',
       clientId: prefillLpo.contactId || '',
-      invoiceNo: `INV-${2091 + invoices.length}`,
+      invoiceNo: formatDocumentNumber({
+        docType: 'invoice',
+        tenant,
+        existingNumbers: invoices.map((i) => i.invoiceNo),
+        branchCode: br,
+      }),
       issueDate: new Date().toISOString().slice(0, 10),
       dueDate: prefillLpo.validUntil || new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10),
       lpoNo: prefillLpo.lpoNo,
@@ -232,7 +251,7 @@ export const InvoicesWorkspace: React.FC<InvoicesWorkspaceProps> = ({
       paidAmount: 0,
     });
     onClearPrefillLpo?.();
-  }, [prefillLpo, activeBranchCode, invoices.length, tenant.currency, onClearPrefillLpo]);
+  }, [prefillLpo, activeBranchCode, invoices, tenant, onClearPrefillLpo]);
 
   useEffect(() => {
     if (!focusInvoiceId) return;
@@ -423,7 +442,10 @@ export const InvoicesWorkspace: React.FC<InvoicesWorkspaceProps> = ({
 
     const invoiceNo = form.invoiceNo.trim();
     if (!FIELD_LIMITS.DOC_NO_PATTERN.test(invoiceNo) || invoiceNo.length > FIELD_LIMITS.MAX_INVOICE_NO) {
-      setFeedback({ type: 'err', text: 'Invoice No must use letters, numbers, hyphens, or underscores only.' });
+      setFeedback({
+        type: 'err',
+        text: 'Invoice No must use letters, numbers, hyphens, slashes, or underscores only.',
+      });
       return;
     }
     if (!form.customerName.trim() || !form.customerEmail.trim()) {
@@ -984,7 +1006,26 @@ export const InvoicesWorkspace: React.FC<InvoicesWorkspaceProps> = ({
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">Invoice No</label>
+              <div className="flex items-center justify-between mb-1">
+                <label className="block text-xs font-medium text-slate-700">Invoice No</label>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setForm((prev) => ({
+                      ...prev,
+                      invoiceNo: formatDocumentNumber({
+                        docType: 'invoice',
+                        tenant,
+                        existingNumbers: invoices.map((i) => i.invoiceNo),
+                        branchCode: prev.branchCode,
+                      }),
+                    }))
+                  }
+                  className="text-[11px] font-medium text-emerald-800 hover:underline"
+                >
+                  Auto No.
+                </button>
+              </div>
               <input
                 type="text"
                 required

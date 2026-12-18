@@ -1,6 +1,6 @@
 import { jsPDF } from 'jspdf';
 import { Tenant } from '../types';
-import { LOGO_ASSET_PATH } from './pdfExport';
+import { getTenantLogoPath } from './pdfExport';
 
 async function loadImageAsDataUrl(url: string): Promise<string | null> {
   try {
@@ -78,7 +78,7 @@ export async function exportReportTableToPdf({
   filename,
 }: ReportPdfOptions): Promise<void> {
   const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
-  const logoData = await loadImageAsDataUrl(LOGO_ASSET_PATH);
+  const logoData = await loadImageAsDataUrl(getTenantLogoPath(tenant.id));
 
   const pageWidth = 297;
   const pageHeight = 210;
@@ -87,7 +87,7 @@ export async function exportReportTableToPdf({
   const usableWidth = right - left;
 
   if (logoData) {
-    doc.addImage(logoData, 'JPEG', left, 10, 16, 16);
+    doc.addImage(logoData, logoData.startsWith('data:image/png') ? 'PNG' : 'JPEG', left, 10, 16, 16);
   }
 
   doc.setFont('helvetica', 'bold');

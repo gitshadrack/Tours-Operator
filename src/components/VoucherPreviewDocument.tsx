@@ -1,6 +1,6 @@
 import React from 'react';
 import { Tenant, Voucher } from '../types';
-import { LOGO_ASSET_PATH } from '../utils/pdfExport';
+import { getTenantLogoPath } from '../utils/pdfExport';
 
 interface VoucherPreviewDocumentProps {
   voucher: Voucher;
@@ -8,9 +8,9 @@ interface VoucherPreviewDocumentProps {
 }
 
 export const VoucherPreviewDocument: React.FC<VoucherPreviewDocumentProps> = ({ voucher, tenant }) => {
-  const brandWords = (tenant.name || 'Aloha Tours & Safaris').split(' ');
-  const topTitle = brandWords[0] || 'Aloha';
-  const subTitle = brandWords.slice(1).join(' ') || 'Tours & Safaris';
+  const brandWords = (tenant.name || 'Tours & Travels Agency').split(' ');
+  const topTitle = brandWords[0] || 'Tours';
+  const subTitle = brandWords.slice(1).join(' ') || 'Travels & Operations';
 
   const paperTone =
     voucher.copyEdition === 'BLUE'
@@ -28,7 +28,7 @@ export const VoucherPreviewDocument: React.FC<VoucherPreviewDocumentProps> = ({ 
         <div className="text-xl font-bold font-sans tracking-tight">{topTitle}</div>
         <div className="w-16 h-16 mx-auto my-1 bg-white rounded-sm flex items-center justify-center">
           <img
-            src={LOGO_ASSET_PATH}
+            src={getTenantLogoPath(tenant.id)}
             alt={`${tenant.name} emblem`}
             referrerPolicy="no-referrer"
             className="w-16 h-16 object-contain"

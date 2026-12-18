@@ -22,6 +22,7 @@ import {
   Plus,
   Receipt,
   RefreshCw,
+  RotateCcw,
   Search,
   Settings,
   ShieldAlert,
@@ -39,6 +40,7 @@ import {
   apiSuperadminDeletePackage,
   apiSuperadminDeleteTenant,
   apiSuperadminImpersonateTenant,
+  apiSuperadminResetTenant,
   apiSuperadminReviewTransaction,
   apiSuperadminUpdatePackage,
   apiSuperadminUpdateSettings,
@@ -159,6 +161,17 @@ export const SuperadminConsoleView: React.FC<SuperadminConsoleViewProps> = ({
 
   const [deleteBizTarget, setDeleteBizTarget] = useState<SuperadminTenantSummary | null>(null);
   const [deletingBiz, setDeletingBiz] = useState(false);
+
+  const [wipeTarget, setWipeTarget] = useState<SuperadminTenantSummary | null>(null);
+  const [wipingTenant, setWipingTenant] = useState(false);
+  const [wipeForm, setWipeForm] = useState({
+    removeSecondaryUsers: true,
+    resetAdminPassword: '',
+    resetDocumentCounters: true,
+    clearSubscriptionHistory: false,
+    seedSampleData: false,
+    confirmed: false,
+  });
 
   // Package Modal
   const [pkgModalOpen, setPkgModalOpen] = useState(false);
@@ -399,6 +412,61 @@ export const SuperadminConsoleView: React.FC<SuperadminConsoleViewProps> = ({
     }
   };
 
+  const openWipeModal = (item: SuperadminTenantSummary) => {
+    setWipeTarget(item);
+    setWipeForm({
+      removeSecondaryUsers: true,
+      resetAdminPassword: '',
+      resetDocumentCounters: true,
+      clearSubscriptionHistory: false,
+      seedSampleData: false,
+      confirmed: false,
+    });
+  };
+
+  const handleWipeTenant = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!wipeTarget || !wipeForm.confirmed) return;
+    setWipingTenant(true);
+    setFeedback(null);
+    try {
+      const res = await apiSuperadminResetTenant(wipeTarget.tenant.id, {
+        removeSecondaryUsers: wipeForm.removeSecondaryUsers,
+        resetAdminPassword: wipeForm.resetAdminPassword.trim() || undefined,
+        resetDocumentCounters: wipeForm.resetDocumentCounters,
+        clearSubscriptionHistory: wipeForm.clearSubscriptionHistory,
+        seedSampleData: wipeForm.seedSampleData,
+      });
+      const counts = res.erasedCounts || {};
+      const totalDocs =
+        (counts.contacts || 0) +
+        (counts.bookings || 0) +
+        (counts.lpos || 0) +
+        (counts.vouchers || 0) +
+        (counts.invoices || 0) +
+        (counts.payments || 0) +
+        (counts.tripExpenses || 0) +
+        (counts.adjustments || 0);
+      setFeedback({
+        type: 'ok',
+        text: `Reset "${wipeTarget.tenant.name}": erased ${totalDocs} operational record(s) and ${
+          counts.secondaryUsers || 0
+        } secondary user(s). ${
+          wipeForm.seedSampleData ? 'Clean demo dataset re-seeded.' : 'Workspace is blank and ready to start afresh.'
+        }`,
+      });
+      setWipeTarget(null);
+      await loadOverview();
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Failed to reset tenant workspace.',
+      });
+    } finally {
+      setWipingTenant(false);
+    }
+  };
+
   const openPackageModal = (pkg?: SubscriptionPackage) => {
     if (pkg) {
       setEditingPkg(pkg);
@@ -568,7 +636,7 @@ export const SuperadminConsoleView: React.FC<SuperadminConsoleViewProps> = ({
               </div>
               <div className="min-w-0">
                 <div className="text-sm font-bold text-white truncate font-display">
-                  {overview?.platformSettings.appName || 'SaaS Superadmin'}
+                  {overview?.platformSettings.appName || 'Tours & Travels Agency Operations'}
                 </div>
                 <div className="text-[10px] text-emerald-400 uppercase tracking-wider font-semibold">
                   Control Plane
@@ -965,7 +1033,7 @@ export const SuperadminConsoleView: React.FC<SuperadminConsoleViewProps> = ({
                     All Tenant Businesses ({filteredBusinesses.length})
                   </h2>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    Every tour operator company is strictly isolated by business_id. Aloha Tours &amp; Safaris Ltd. is managed here as a regular tenant.
+                    Every tour and travel agency is strictly isolated by business_id with independent subscriptions, staff accounts, and financial ledgers.
                   </p>
                 </div>
                 <button
@@ -1116,6 +1184,14 @@ export const SuperadminConsoleView: React.FC<SuperadminConsoleViewProps> = ({
                                   title="Reset Tenant Admin Password"
                                 >
                                   <KeyRound className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => openWipeModal(item)}
+                                  className="p-1.5 text-amber-700 hover:text-amber-900 rounded hover:bg-amber-50"
+                                  title="Reset Account & Erase Tenant Data"
+                                >
+                                  <RotateCcw className="w-3.5 h-3.5" />
                                 </button>
                                 <button
                                   type="button"
@@ -1837,6 +1913,17 @@ export const SuperadminConsoleView: React.FC<SuperadminConsoleViewProps> = ({
                 onClick={() => {
                   const target = detailTarget;
                   setDetailTarget(null);
+                  openWipeModal(target);
+                }}
+                className="px-3.5 py-2 text-xs font-medium border border-amber-300 text-amber-900 rounded-md hover:bg-amber-50"
+              >
+                Reset Account &amp; Erase Data
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const target = detailTarget;
+                  setDetailTarget(null);
                   void handleImpersonate(target);
                 }}
                 className="px-3.5 py-2 text-xs font-medium bg-slate-900 text-white rounded-md hover:bg-slate-800"
@@ -2338,6 +2425,149 @@ export const SuperadminConsoleView: React.FC<SuperadminConsoleViewProps> = ({
                 className="px-4 py-2 text-xs font-medium bg-emerald-800 text-white rounded-md"
               >
                 {resettingPass ? 'Updating...' : 'Reset Password'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Reset Account & Erase Tenant Data Modal */}
+      {wipeTarget && (
+        <div className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4 overflow-y-auto">
+          <form
+            onSubmit={handleWipeTenant}
+            className="bg-white border border-slate-200 rounded-xl max-w-lg w-full p-6 space-y-4 shadow-xl my-8"
+          >
+            <div className="flex items-start gap-3 pb-3 border-b border-slate-200">
+              <RotateCcw className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
+              <div className="min-w-0 flex-1">
+                <h3 className="text-base font-bold text-slate-950 font-display">
+                  Reset Account &amp; Erase Data — {wipeTarget.tenant.name}
+                </h3>
+                <p className="text-xs text-slate-600 mt-0.5">
+                  Clear demo bookings, LPOs, vouchers, invoices, payments, and contacts so this tenant can start afresh.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setWipeTarget(null)}
+                className="text-xs text-slate-500 hover:text-slate-900"
+              >
+                Close
+              </button>
+            </div>
+
+            <div className="bg-stone-50 border border-slate-200 rounded-md px-3.5 py-2.5 text-xs font-mono-nums text-slate-700">
+              Current data: {wipeTarget.bookingsCount} bookings · {wipeTarget.invoicesCount} invoices ·{' '}
+              {wipeTarget.vouchersCount} vouchers · {wipeTarget.contactsCount} contacts ·{' '}
+              {wipeTarget.usersCount} user(s)
+            </div>
+
+            <div className="space-y-2.5 text-xs text-slate-800">
+              <label className="flex items-start gap-2.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={wipeForm.removeSecondaryUsers}
+                  onChange={(e) =>
+                    setWipeForm((prev) => ({ ...prev, removeSecondaryUsers: e.target.checked }))
+                  }
+                  className="mt-0.5"
+                />
+                <span>
+                  <span className="font-semibold">Remove secondary staff &amp; client logins</span>
+                  <span className="block text-[11px] text-slate-500">
+                    Keeps the primary Tenant Admin (@{wipeTarget.adminUsername}) active and removes extra demo accounts.
+                  </span>
+                </span>
+              </label>
+
+              <label className="flex items-start gap-2.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={wipeForm.resetDocumentCounters}
+                  onChange={(e) =>
+                    setWipeForm((prev) => ({ ...prev, resetDocumentCounters: e.target.checked }))
+                  }
+                  className="mt-0.5"
+                />
+                <span>
+                  <span className="font-semibold">Reset Invoice, LPO, Voucher &amp; Booking sequences to #1</span>
+                  <span className="block text-[11px] text-slate-500">
+                    Preserves company initials and format preferences while restarting document numbering at 1.
+                  </span>
+                </span>
+              </label>
+
+              <label className="flex items-start gap-2.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={wipeForm.clearSubscriptionHistory}
+                  onChange={(e) =>
+                    setWipeForm((prev) => ({ ...prev, clearSubscriptionHistory: e.target.checked }))
+                  }
+                  className="mt-0.5"
+                />
+                <span>
+                  <span className="font-semibold">Clear tenant subscription transaction history</span>
+                  <span className="block text-[11px] text-slate-500">
+                    Optional: removes past subscription payment logs for this tenant.
+                  </span>
+                </span>
+              </label>
+
+              <label className="flex items-start gap-2.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={wipeForm.seedSampleData}
+                  onChange={(e) => setWipeForm((prev) => ({ ...prev, seedSampleData: e.target.checked }))}
+                  className="mt-0.5"
+                />
+                <span>
+                  <span className="font-semibold">Re-seed clean demo dataset after erasing</span>
+                  <span className="block text-[11px] text-slate-500">
+                    Leave unchecked to start completely empty for live client onboarding.
+                  </span>
+                </span>
+              </label>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                New Primary Admin Password (Optional — leave blank to keep current)
+              </label>
+              <input
+                type="text"
+                minLength={6}
+                value={wipeForm.resetAdminPassword}
+                onChange={(e) => setWipeForm((prev) => ({ ...prev, resetAdminPassword: e.target.value }))}
+                placeholder="Min 6 characters (e.g. 123456)"
+                className="w-full px-3 py-2 text-sm font-mono-nums border border-slate-200 rounded-md"
+              />
+            </div>
+
+            <label className="flex items-center gap-2 p-3 rounded-md bg-amber-50 border border-amber-200 text-xs font-medium text-amber-950 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={wipeForm.confirmed}
+                onChange={(e) => setWipeForm((prev) => ({ ...prev, confirmed: e.target.checked }))}
+              />
+              I understand this permanently erases all operational data for {wipeTarget.tenant.name}.
+            </label>
+
+            <div className="flex justify-end gap-3 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setWipeTarget(null)}
+                className="px-4 py-2 text-xs font-medium border border-slate-300 rounded-md text-slate-700"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={wipingTenant || !wipeForm.confirmed}
+                className="px-4 py-2 text-xs font-medium bg-amber-700 text-white rounded-md hover:bg-amber-800 disabled:opacity-50"
+              >
+                {wipingTenant ? 'Resetting Workspace...' : 'Reset Account & Erase Data'}
               </button>
             </div>
           </form>

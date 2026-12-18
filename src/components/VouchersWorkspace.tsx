@@ -9,6 +9,7 @@ import {
   convertCurrencyAmount,
   CurrencyCode,
   FIELD_LIMITS,
+  formatDocumentNumber,
   formatMoney,
   generateSafeId,
   getDefaultFxRate,
@@ -79,15 +80,21 @@ export const VouchersWorkspace: React.FC<VouchersWorkspaceProps> = ({
   );
 
   const buildInitialForm = (v: Voucher | null) => {
+    const br = activeBranchCode || tenant.businessUnits[0]?.code || 'HQ';
     if (!v) {
       return {
-        branchCode: activeBranchCode || 'ATS',
+        branchCode: br,
         bookingId: '',
         supplierId: '',
-        voucherNo: `${48676 + vouchers.length}`,
+        voucherNo: formatDocumentNumber({
+          docType: 'voucher',
+          tenant,
+          existingNumbers: vouchers.map((item) => item.voucherNo),
+          branchCode: br,
+        }),
         toRecipient: 'Sarova Mara Game Camp\nMaasai Mara National Reserve',
-        unit: activeBranchCode || 'ATS',
-        ats: activeBranchCode || 'ATS',
+        unit: br,
+        ats: br,
         favourOf: '',
         datesLabel: '3 Nights / 4 Days',
         actionType: 'RESERVE' as VoucherAction,
@@ -382,7 +389,10 @@ export const VouchersWorkspace: React.FC<VouchersWorkspaceProps> = ({
     setFeedback(null);
     const vNo = form.voucherNo.trim();
     if (!FIELD_LIMITS.DOC_NO_PATTERN.test(vNo)) {
-      setFeedback({ type: 'err', text: 'Voucher No must contain letters, numbers, hyphens, or underscores only.' });
+      setFeedback({
+        type: 'err',
+        text: 'Voucher No must contain letters, numbers, hyphens, slashes, or underscores only.',
+      });
       return;
     }
     if (!form.toRecipient.trim() || !form.favourOf.trim()) {

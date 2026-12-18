@@ -74,7 +74,7 @@ import {
   UserRole,
   Voucher,
 } from './types';
-import { LOGO_ASSET_PATH } from './utils/pdfExport';
+import { getTenantLogoPath } from './utils/pdfExport';
 
 type NavSection =
   | 'dashboard'
@@ -501,7 +501,7 @@ function AppShell() {
         <header className="no-print bg-white border-b border-slate-200 px-6 py-4 flex items-center justify-between gap-8">
           <div className="flex items-center gap-3 min-w-0">
             <img
-              src={LOGO_ASSET_PATH}
+              src={getTenantLogoPath(activeTenant.id)}
               alt={activeTenant.name}
               referrerPolicy="no-referrer"
               className="w-8 h-8 rounded object-contain border border-slate-200 p-0.5 bg-white shrink-0"
@@ -615,7 +615,7 @@ function AppShell() {
           {!isSidebarCollapsed && (
             <div className="flex items-center gap-2.5 min-w-0">
               <img
-                src={LOGO_ASSET_PATH}
+                src={getTenantLogoPath(activeTenant.id)}
                 alt="Logo"
                 referrerPolicy="no-referrer"
                 className="w-8 h-8 rounded object-contain bg-white p-0.5 shrink-0"

@@ -24,7 +24,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ variant = 'c
             ? 'w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold bg-emerald-800 text-white rounded-md hover:bg-emerald-900 transition-colors'
             : 'inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-emerald-800 text-white rounded-md hover:bg-emerald-900 transition-colors whitespace-nowrap shrink-0'
         }
-        title="Install SafariLedger App on your device"
+        title="Install Tours & Travels Agency Operations on your device"
       >
         <Download className="w-3.5 h-3.5" />
         <span>Install App</span>
@@ -58,7 +58,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ variant = 'c
                     Install on iPhone / iPad
                   </h3>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    Add SafariLedger to your Home Screen for full-screen app access.
+                    Add Tours &amp; Travels Agency Operations to your Home Screen for full-screen app access.
                   </p>
                 </div>
                 <button

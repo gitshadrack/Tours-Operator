@@ -21,10 +21,10 @@ export default defineConfig(() => {
         ],
         manifest: {
           id: '/',
-          name: 'SafariLedger — Tour Operator ERP',
-          short_name: 'SafariLedger',
+          name: 'Tours & Travels Agency Operations',
+          short_name: 'Tours & Ops',
           description:
-            'Multi-tenant tour operator ERP for bookings, LPOs, vouchers, advance invoicing, live FX, and client portal.',
+            'Multi-tenant Tours & Travels Agency Operations platform for bookings, LPOs, vouchers, advance invoicing, live FX, and client portal.',
           theme_color: '#064e3b',
           background_color: '#fafaf9',
           display: 'standalone',

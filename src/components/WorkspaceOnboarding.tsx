@@ -29,12 +29,12 @@ interface WorkspaceOnboardingProps {
 }
 
 const TENANT_DEMO_ACCOUNTS = [
-  { label: 'Aloha Tours Admin', username: 'aloha_admin', roleHint: 'Active · Pro ERP' },
-  { label: 'Aloha Reservations', username: 'reservations', roleHint: 'Aloha Staff' },
-  { label: 'Savannah Trails Admin', username: 'savannah_admin', roleHint: 'Active · Starter' },
-  { label: 'Kilimanjaro Peaks', username: 'kili_admin', roleHint: 'Expired Lockout Demo' },
-  { label: 'Aloha Accounts', username: 'accounts', roleHint: 'Aloha Finance' },
-  { label: 'Aloha Client Portal', username: 'client_demo', roleHint: 'Read-Only Client' },
+  { label: 'Aloha Tours (Admin)', username: 'aloha_admin', roleHint: 'Tenant · Pro Plan' },
+  { label: 'Savannah Trails (Admin)', username: 'savannah_admin', roleHint: 'Tenant · Starter Plan' },
+  { label: 'Kilimanjaro Peaks (Admin)', username: 'kili_admin', roleHint: 'Expired Lockout Demo' },
+  { label: 'Reservations Desk', username: 'reservations', roleHint: 'Sample Staff · Aloha' },
+  { label: 'Accounts Desk', username: 'accounts', roleHint: 'Sample Finance · Aloha' },
+  { label: 'Client Portal Demo', username: 'client_demo', roleHint: 'Client Self-Service' },
 ] as const;
 
 export const WorkspaceOnboarding: React.FC<WorkspaceOnboardingProps> = ({
@@ -236,7 +236,7 @@ export const WorkspaceOnboarding: React.FC<WorkspaceOnboardingProps> = ({
                 Register New Tour Business / Tenant
               </h1>
               <p className="text-xs text-slate-600 mt-0.5">
-                {platformInfo?.appName || 'Multi-Tenant Tour Operator ERP'} · Provision an isolated workspace, branch unit, and Tenant Admin login.
+                {platformInfo?.appName || 'Tours & Travels Agency Operations'} · Provision an isolated agency workspace, branch unit, and Admin login.
               </p>
             </div>
 
@@ -516,6 +516,22 @@ export const WorkspaceOnboarding: React.FC<WorkspaceOnboardingProps> = ({
   return (
     <div className="min-h-screen bg-stone-50 flex items-center justify-center p-4 sm:p-6">
       <div className="max-w-md w-full space-y-4">
+        <div className="flex items-center gap-3 px-1">
+          <img
+            src="/icon.svg"
+            alt="Tours & Travels Agency Operations"
+            className="w-10 h-10 rounded-lg shrink-0 shadow-xs"
+          />
+          <div className="min-w-0">
+            <h1 className="text-lg font-bold text-slate-950 font-display leading-tight truncate">
+              {platformInfo?.appName || 'Tours & Travels Agency Operations'}
+            </h1>
+            <p className="text-xs text-slate-500 truncate">
+              Multi-Tenant Agency Sign In · Bookings, LPOs, Vouchers &amp; Billing
+            </p>
+          </div>
+        </div>
+
         <div className="bg-white border border-slate-200 rounded-xl p-7 sm:p-8 shadow-xs space-y-6">
           <form onSubmit={handleLoginSubmit} className="space-y-4">
             {(loginError || sessionNotice) && (

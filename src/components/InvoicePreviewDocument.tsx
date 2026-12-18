@@ -1,6 +1,6 @@
 import React from 'react';
 import { formatMoney, Invoice } from '../types';
-import { LOGO_ASSET_PATH } from '../utils/pdfExport';
+import { getTenantLogoPath } from '../utils/pdfExport';
 
 interface InvoicePreviewDocumentProps {
   invoice: Invoice;
@@ -17,7 +17,7 @@ export const InvoicePreviewDocument: React.FC<InvoicePreviewDocumentProps> = ({ 
       <div className="flex items-start gap-5 pb-5 border-b border-slate-200">
         <div className="w-20 h-20 shrink-0 flex items-center justify-center bg-white">
           <img
-            src={LOGO_ASSET_PATH}
+            src={getTenantLogoPath(invoice.tenantId)}
             alt={`${invoice.agencySnapshot.name} emblem`}
             referrerPolicy="no-referrer"
             className="w-20 h-20 object-contain"
@@ -25,16 +25,16 @@ export const InvoicePreviewDocument: React.FC<InvoicePreviewDocumentProps> = ({ 
         </div>
         <div className="flex-1 text-center pr-8">
           <h2 className="text-2xl md:text-3xl font-bold tracking-tight text-slate-950 font-display">
-            {invoice.agencySnapshot.name || 'Aloha Tours & Safaris'}
+            {invoice.agencySnapshot.name || 'Tours & Travels Agency'}
           </h2>
           <p className="text-xs text-slate-700 mt-1">
-            {invoice.agencySnapshot.address || 'P.O. Box 10248 - 00100, Nairobi, KENYA.'}
+            {invoice.agencySnapshot.address || '-'}
           </p>
           <p className="text-xs text-slate-700">
-            Telephone: {invoice.agencySnapshot.phone || '020 4408283 / 020 2716992.'}
+            Telephone: {invoice.agencySnapshot.phone || '-'}
           </p>
           <p className="text-xs text-slate-700">
-            {invoice.agencySnapshot.email || 'Info@alohasafaris.com'}
+            {invoice.agencySnapshot.email || '-'}
           </p>
         </div>
       </div>
@@ -152,7 +152,7 @@ export const InvoicePreviewDocument: React.FC<InvoicePreviewDocumentProps> = ({ 
 
         <div className="pt-12 w-60 text-center">
           <div className="border-t border-slate-900 pt-1.5 text-xs font-bold text-slate-900">
-            {invoice.agencySnapshot.legalName || 'Aloha Tours & Safaris Ltd.'}
+            {invoice.agencySnapshot.legalName || invoice.agencySnapshot.name || 'Authorized Signatory'}
           </div>
         </div>
       </div>

@@ -15,8 +15,13 @@ import { apiRenewSubscription, apiUpdateTenant, SubscriptionStateInfo } from '..
 import {
   BusinessUnit,
   CurrencyCode,
+  deriveCompanyInitials,
+  DocumentNumberingPreferences,
   ErpUser,
+  formatDocumentNumber,
   formatMoney,
+  getEffectiveDocumentNumbering,
+  InitialsPlacement,
   PackageModules,
   PlatformSettings,
   ROLE_LABELS,
@@ -70,6 +75,9 @@ export const SubscriptionAndAgencyView: React.FC<SubscriptionAndAgencyViewProps>
     currency: tenant.currency as CurrencyCode,
     businessUnits: tenant.businessUnits,
   });
+  const [numberingForm, setNumberingForm] = useState<DocumentNumberingPreferences>(() =>
+    getEffectiveDocumentNumbering(tenant)
+  );
   const [newUnit, setNewUnit] = useState<BusinessUnit>({
     code: '',
     name: '',
@@ -109,9 +117,13 @@ export const SubscriptionAndAgencyView: React.FC<SubscriptionAndAgencyViewProps>
         defaultClause: brandForm.defaultClause.trim().slice(0, 240),
         currency: brandForm.currency,
         businessUnits: brandForm.businessUnits,
+        documentNumbering: numberingForm,
       });
       await onRefresh();
-      setFeedback({ type: 'ok', text: 'Agency letterhead, tax PIN, and branch units saved.' });
+      setFeedback({
+        type: 'ok',
+        text: 'Agency letterhead, document numbering preferences, and branch units saved.',
+      });
     } catch (error) {
       setFeedback({
         type: 'err',
@@ -564,6 +576,243 @@ export const SubscriptionAndAgencyView: React.FC<SubscriptionAndAgencyViewProps>
               onChange={(e) => setBrandForm({ ...brandForm, defaultClause: e.target.value })}
               className="w-full px-3 py-2 text-sm border border-slate-200 rounded-md"
             />
+          </div>
+
+          {/* Document Numbering & Company Initials Preferences */}
+          <div className="pt-3 border-t border-slate-200 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="text-xs font-semibold text-slate-800">
+                  Invoice, LPO &amp; Document Numbering Preferences
+                </div>
+                <p className="text-[11px] text-slate-500">
+                  Append or prepend your company initials automatically on Invoices, LPOs, Vouchers, and Bookings.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  setNumberingForm((prev) => ({
+                    ...prev,
+                    companyInitials: deriveCompanyInitials(brandForm.name),
+                  }))
+                }
+                className="text-[11px] font-medium text-emerald-800 hover:underline"
+              >
+                Auto-derive initials from Trading Name
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div>
+                <label className="block text-[11px] font-medium text-slate-600 mb-1">Company Initials</label>
+                <input
+                  type="text"
+                  maxLength={8}
+                  value={numberingForm.companyInitials}
+                  onChange={(e) =>
+                    setNumberingForm((prev) => ({
+                      ...prev,
+                      companyInitials: e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8),
+                    }))
+                  }
+                  placeholder="e.g. ATS"
+                  className="w-full px-2.5 py-1.5 text-xs font-mono-nums border border-slate-200 rounded-md"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium text-slate-600 mb-1">Initials Position</label>
+                <select
+                  value={numberingForm.initialsPlacement}
+                  onChange={(e) =>
+                    setNumberingForm((prev) => ({
+                      ...prev,
+                      initialsPlacement: e.target.value as InitialsPlacement,
+                    }))
+                  }
+                  className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-md bg-white"
+                >
+                  <option value="suffix">Append at End (INV-0001-ATS)</option>
+                  <option value="prefix">Prepend at Start (ATS-INV-0001)</option>
+                  <option value="none">No Initials (INV-0001)</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium text-slate-600 mb-1">Separator</label>
+                <select
+                  value={numberingForm.separator}
+                  onChange={(e) =>
+                    setNumberingForm((prev) => ({
+                      ...prev,
+                      separator: e.target.value === '/' ? '/' : '-',
+                    }))
+                  }
+                  className="w-full px-2.5 py-1.5 text-xs font-mono-nums border border-slate-200 rounded-md bg-white"
+                >
+                  <option value="-">Hyphen (-)</option>
+                  <option value="/">Slash (/)</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium text-slate-600 mb-1">Number Padding</label>
+                <select
+                  value={numberingForm.zeroPadDigits}
+                  onChange={(e) =>
+                    setNumberingForm((prev) => ({
+                      ...prev,
+                      zeroPadDigits: Number(e.target.value) || 0,
+                    }))
+                  }
+                  className="w-full px-2.5 py-1.5 text-xs font-mono-nums border border-slate-200 rounded-md bg-white"
+                >
+                  <option value={4}>4 digits (0001)</option>
+                  <option value={3}>3 digits (001)</option>
+                  <option value={5}>5 digits (00001)</option>
+                  <option value={0}>No padding (1)</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div>
+                <label className="block text-[11px] font-medium text-slate-600 mb-1">Invoice Prefix &amp; Start</label>
+                <div className="flex gap-1.5">
+                  <input
+                    type="text"
+                    maxLength={10}
+                    value={numberingForm.invoicePrefix}
+                    onChange={(e) =>
+                      setNumberingForm((prev) => ({ ...prev, invoicePrefix: e.target.value.toUpperCase() }))
+                    }
+                    className="w-1/2 px-2 py-1.5 text-xs font-mono-nums border border-slate-200 rounded-md"
+                  />
+                  <input
+                    type="number"
+                    min={1}
+                    value={numberingForm.invoiceNextNumber}
+                    onChange={(e) =>
+                      setNumberingForm((prev) => ({
+                        ...prev,
+                        invoiceNextNumber: Math.max(1, Number(e.target.value) || 1),
+                      }))
+                    }
+                    className="w-1/2 px-2 py-1.5 text-xs font-mono-nums border border-slate-200 rounded-md"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium text-slate-600 mb-1">LPO Prefix &amp; Start</label>
+                <div className="flex gap-1.5">
+                  <input
+                    type="text"
+                    maxLength={10}
+                    value={numberingForm.lpoPrefix}
+                    onChange={(e) =>
+                      setNumberingForm((prev) => ({ ...prev, lpoPrefix: e.target.value.toUpperCase() }))
+                    }
+                    className="w-1/2 px-2 py-1.5 text-xs font-mono-nums border border-slate-200 rounded-md"
+                  />
+                  <input
+                    type="number"
+                    min={1}
+                    value={numberingForm.lpoNextNumber}
+                    onChange={(e) =>
+                      setNumberingForm((prev) => ({
+                        ...prev,
+                        lpoNextNumber: Math.max(1, Number(e.target.value) || 1),
+                      }))
+                    }
+                    className="w-1/2 px-2 py-1.5 text-xs font-mono-nums border border-slate-200 rounded-md"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium text-slate-600 mb-1">Voucher Prefix &amp; Start</label>
+                <div className="flex gap-1.5">
+                  <input
+                    type="text"
+                    maxLength={10}
+                    value={numberingForm.voucherPrefix}
+                    onChange={(e) =>
+                      setNumberingForm((prev) => ({ ...prev, voucherPrefix: e.target.value.toUpperCase() }))
+                    }
+                    className="w-1/2 px-2 py-1.5 text-xs font-mono-nums border border-slate-200 rounded-md"
+                  />
+                  <input
+                    type="number"
+                    min={1}
+                    value={numberingForm.voucherNextNumber}
+                    onChange={(e) =>
+                      setNumberingForm((prev) => ({
+                        ...prev,
+                        voucherNextNumber: Math.max(1, Number(e.target.value) || 1),
+                      }))
+                    }
+                    className="w-1/2 px-2 py-1.5 text-xs font-mono-nums border border-slate-200 rounded-md"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium text-slate-600 mb-1">Booking Prefix &amp; Start</label>
+                <div className="flex gap-1.5">
+                  <input
+                    type="text"
+                    maxLength={10}
+                    value={numberingForm.bookingPrefix}
+                    onChange={(e) =>
+                      setNumberingForm((prev) => ({ ...prev, bookingPrefix: e.target.value.toUpperCase() }))
+                    }
+                    className="w-1/2 px-2 py-1.5 text-xs font-mono-nums border border-slate-200 rounded-md"
+                  />
+                  <input
+                    type="number"
+                    min={1}
+                    value={numberingForm.bookingNextNumber}
+                    onChange={(e) =>
+                      setNumberingForm((prev) => ({
+                        ...prev,
+                        bookingNextNumber: Math.max(1, Number(e.target.value) || 1),
+                      }))
+                    }
+                    className="w-1/2 px-2 py-1.5 text-xs font-mono-nums border border-slate-200 rounded-md"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+              <label className="inline-flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={numberingForm.includeBranchCode}
+                  onChange={(e) =>
+                    setNumberingForm((prev) => ({ ...prev, includeBranchCode: e.target.checked }))
+                  }
+                />
+                Include active branch code (e.g. {brandForm.businessUnits[0]?.code || 'HQ'}) in numbers
+              </label>
+
+              <div className="text-[11px] font-mono-nums text-slate-600 bg-stone-50 border border-slate-200 rounded px-2.5 py-1">
+                Preview:{' '}
+                <span className="font-semibold text-slate-900">
+                  {formatDocumentNumber({
+                    docType: 'invoice',
+                    tenant: { name: brandForm.name, documentNumbering: numberingForm },
+                    branchCode: brandForm.businessUnits[0]?.code,
+                    sequenceOverride: numberingForm.invoiceNextNumber,
+                  })}
+                </span>
+                {' · '}
+                <span className="font-semibold text-slate-900">
+                  {formatDocumentNumber({
+                    docType: 'lpo',
+                    tenant: { name: brandForm.name, documentNumbering: numberingForm },
+                    branchCode: brandForm.businessUnits[0]?.code,
+                    sequenceOverride: numberingForm.lpoNextNumber,
+                  })}
+                </span>
+              </div>
+            </div>
           </div>
 
           {/* Business Units with Quota Enforcement */}
