@@ -104,9 +104,12 @@ function AppShell() {
   const [loadingWorkspace, setLoadingWorkspace] = useState(false);
   const [restoringSession, setRestoringSession] = useState<boolean>(() => Boolean(getAuthToken()));
   const [bootLoaderActive, setBootLoaderActive] = useState(true);
+  const [bootLoaderExiting, setBootLoaderExiting] = useState(false);
   const [loginLoaderActive, setLoginLoaderActive] = useState(false);
+  const [loginLoaderExiting, setLoginLoaderExiting] = useState(false);
   const [loginBrandName, setLoginBrandName] = useState('Tours & Travels Agency Operations');
   const loginLoaderTimerRef = useRef<number | null>(null);
+  const loginExitTimerRef = useRef<number | null>(null);
   const [sessionNotice, setSessionNotice] = useState<string | null>(null);
   const [registeringNewBusiness, setRegisteringNewBusiness] = useState(false);
 
@@ -152,13 +155,20 @@ function AppShell() {
   }, []);
 
   useEffect(() => {
+    const exitTimer = window.setTimeout(() => {
+      setBootLoaderExiting(true);
+    }, 2700);
     const bootTimer = window.setTimeout(() => {
       setBootLoaderActive(false);
-    }, 3000);
+    }, 3020);
     return () => {
+      window.clearTimeout(exitTimer);
       window.clearTimeout(bootTimer);
       if (loginLoaderTimerRef.current !== null) {
         window.clearTimeout(loginLoaderTimerRef.current);
+      }
+      if (loginExitTimerRef.current !== null) {
+        window.clearTimeout(loginExitTimerRef.current);
       }
     };
   }, []);
@@ -192,12 +202,21 @@ function AppShell() {
         if (loginLoaderTimerRef.current !== null) {
           window.clearTimeout(loginLoaderTimerRef.current);
         }
+        if (loginExitTimerRef.current !== null) {
+          window.clearTimeout(loginExitTimerRef.current);
+        }
         setLoginBrandName(auth.tenant?.name || 'Tours & Travels Agency Operations');
+        setLoginLoaderExiting(false);
         setLoginLoaderActive(true);
+        loginExitTimerRef.current = window.setTimeout(() => {
+          setLoginLoaderExiting(true);
+          loginExitTimerRef.current = null;
+        }, 2700);
         loginLoaderTimerRef.current = window.setTimeout(() => {
           setLoginLoaderActive(false);
+          setLoginLoaderExiting(false);
           loginLoaderTimerRef.current = null;
-        }, 3000);
+        }, 3020);
       }
 
       setSessionNotice(null);
@@ -272,7 +291,12 @@ function AppShell() {
       window.clearTimeout(loginLoaderTimerRef.current);
       loginLoaderTimerRef.current = null;
     }
+    if (loginExitTimerRef.current !== null) {
+      window.clearTimeout(loginExitTimerRef.current);
+      loginExitTimerRef.current = null;
+    }
     setLoginLoaderActive(false);
+    setLoginLoaderExiting(false);
     setAuthToken(null);
     setLiveFxRates(null);
     setLiveFxInfo(null);
@@ -448,81 +472,90 @@ function AppShell() {
     [contacts]
   );
 
-  if (bootLoaderActive || (restoringSession && !currentUser)) {
-    return (
+  const activeLoaderOverlay =
+    bootLoaderActive || (restoringSession && !currentUser) ? (
       <AppLaunchLoader
         mode="launch"
         brandTitle={activeTenant?.name || 'Tours & Travels Agency Operations'}
+        exiting={bootLoaderExiting && !(restoringSession && !currentUser)}
       />
-    );
-  }
-
-  if (loginLoaderActive) {
-    return (
+    ) : loginLoaderActive ? (
       <AppLaunchLoader
         mode="login"
         brandTitle={loginBrandName}
+        exiting={loginLoaderExiting && !loadingWorkspace}
       />
-    );
-  }
+    ) : loadingWorkspace && activeTenant ? (
+      <AppLaunchLoader
+        mode="login"
+        brandTitle={activeTenant.name}
+      />
+    ) : null;
 
   // Signed-Out Gate -> Login & Business Registration Wizard
   if (!currentUser || !activeTenant) {
     return (
-      <WorkspaceOnboarding
-        initialMode="login"
-        sessionNotice={sessionNotice}
-        onAuthSuccess={(auth) => void handleAuthSuccess(auth, { showLoginLoader: true })}
-      />
+      <>
+        <WorkspaceOnboarding
+          initialMode="login"
+          sessionNotice={sessionNotice}
+          onAuthSuccess={(auth) => void handleAuthSuccess(auth, { showLoginLoader: true })}
+        />
+        {activeLoaderOverlay}
+      </>
     );
   }
 
   // Registering an additional business tenant from inside Settings
   if (registeringNewBusiness) {
     return (
-      <WorkspaceOnboarding
-        initialMode="register"
-        onAuthSuccess={(auth) => void handleAuthSuccess(auth, { showLoginLoader: true })}
-        onCancelRegister={() => setRegisteringNewBusiness(false)}
-      />
+      <>
+        <WorkspaceOnboarding
+          initialMode="register"
+          onAuthSuccess={(auth) => void handleAuthSuccess(auth, { showLoginLoader: true })}
+          onCancelRegister={() => setRegisteringNewBusiness(false)}
+        />
+        {activeLoaderOverlay}
+      </>
     );
   }
 
   if (loadingWorkspace) {
-    return (
-      <AppLaunchLoader
-        mode="login"
-        brandTitle={activeTenant.name}
-      />
-    );
+    return activeLoaderOverlay;
   }
 
   // Platform Superadmin Gate -> Multi-Tenant Business Registration & Subscription Enforcement Console
   if (currentUser.role === 'superadmin') {
     return (
-      <SuperadminConsoleView
-        currentUserDisplayName={currentUser.displayName}
-        currentUsername={currentUser.username}
-        onImpersonateSuccess={handleAuthSuccess}
-        onSignOut={handleSignOut}
-      />
+      <>
+        <SuperadminConsoleView
+          currentUserDisplayName={currentUser.displayName}
+          currentUsername={currentUser.username}
+          onImpersonateSuccess={handleAuthSuccess}
+          onSignOut={handleSignOut}
+        />
+        {activeLoaderOverlay}
+      </>
     );
   }
 
   // Subscription Expiry / Deactivation Lockout Gate
   if (subscriptionState?.isLocked && platformSettings) {
     return (
-      <SubscriptionExpiredView
-        tenant={activeTenant}
-        currentUser={currentUser}
-        impersonatedBy={impersonatedBy}
-        subscriptionState={subscriptionState}
-        availablePackages={availablePackages}
-        platformSettings={platformSettings}
-        onRefresh={refreshBootstrap}
-        onStopImpersonation={impersonatedBy ? handleStopImpersonation : undefined}
-        onSignOut={handleSignOut}
-      />
+      <>
+        <SubscriptionExpiredView
+          tenant={activeTenant}
+          currentUser={currentUser}
+          impersonatedBy={impersonatedBy}
+          subscriptionState={subscriptionState}
+          availablePackages={availablePackages}
+          platformSettings={platformSettings}
+          onRefresh={refreshBootstrap}
+          onStopImpersonation={impersonatedBy ? handleStopImpersonation : undefined}
+          onSignOut={handleSignOut}
+        />
+        {activeLoaderOverlay}
+      </>
     );
   }
 
@@ -588,6 +621,7 @@ function AppShell() {
             onRefresh={refreshBootstrap}
           />
         </main>
+        {activeLoaderOverlay}
       </div>
     );
   }
@@ -1310,6 +1344,7 @@ function AppShell() {
           )}
         </main>
       </div>
+      {activeLoaderOverlay}
     </div>
   );
 }

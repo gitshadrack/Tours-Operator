@@ -47,8 +47,28 @@
     opacity: 0.96;
   }
   50% {
-    transform: scale(1.04);
+    transform: scale(1.05);
     opacity: 1;
+  }
+}
+
+@keyframes loader-needle-sway {
+  0%, 100% {
+    transform: rotate(-10deg);
+  }
+  50% {
+    transform: rotate(10deg);
+  }
+}
+
+@keyframes loader-ring-ripple {
+  0% {
+    transform: scale(0.72);
+    opacity: 0.48;
+  }
+  100% {
+    transform: scale(1.62);
+    opacity: 0;
   }
 }
 
@@ -61,16 +81,49 @@
   }
 }
 
+@keyframes loader-bar-sheen {
+  0% {
+    transform: translateX(-120%);
+  }
+  100% {
+    transform: translateX(320%);
+  }
+}
+
+@keyframes loader-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
 .loader-spin-cw {
-  animation: loader-spin-cw 2.8s linear infinite;
+  animation: loader-spin-cw 2.6s linear infinite;
 }
 
 .loader-spin-ccw {
-  animation: loader-spin-ccw 4.2s linear infinite;
+  animation: loader-spin-ccw 3.8s linear infinite;
 }
 
 .loader-emblem-breathe {
   animation: loader-emblem-breathe 2.4s ease-in-out infinite;
+}
+
+.loader-needle-sway {
+  transform-origin: 50% 50%;
+  animation: loader-needle-sway 3.2s ease-in-out infinite;
+}
+
+.loader-ring-ripple {
+  animation: loader-ring-ripple 2.6s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+.loader-ring-ripple-delay {
+  animation: loader-ring-ripple 2.6s cubic-bezier(0.16, 1, 0.3, 1) 1.3s infinite;
 }
 
 .loader-progress-3s {
@@ -78,10 +131,23 @@
   animation: loader-progress-3s 3s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
+.loader-bar-sheen {
+  animation: loader-bar-sheen 1.45s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.loader-fade-up {
+  animation: loader-fade-up 420ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .loader-spin-cw,
   .loader-spin-ccw,
-  .loader-emblem-breathe {
+  .loader-emblem-breathe,
+  .loader-needle-sway,
+  .loader-ring-ripple,
+  .loader-ring-ripple-delay,
+  .loader-bar-sheen,
+  .loader-fade-up {
     animation: none;
   }
   .loader-progress-3s {

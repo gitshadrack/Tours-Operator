@@ -26,7 +26,7 @@ export default defineConfig(() => {
           description:
             'Multi-tenant Tours & Travels Agency Operations platform for bookings, LPOs, vouchers, advance invoicing, live FX, and client portal.',
           theme_color: '#064e3b',
-          background_color: '#fafaf9',
+          background_color: '#064e3b',
           display: 'standalone',
           start_url: '/',
           scope: '/',
