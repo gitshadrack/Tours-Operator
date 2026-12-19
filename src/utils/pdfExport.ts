@@ -9,6 +9,7 @@ import {
   LedgerEntry,
   LocalPurchaseOrder,
   Payment,
+  sanitizeLogoUrl,
   Tenant,
   Voucher,
   VoucherCopyEdition,
@@ -18,12 +19,16 @@ export const ALOHA_LOGO_PATH = '/src/assets/images/aloha_leopard_logo_1797438975
 export const DEFAULT_AGENCY_LOGO_PATH = '/pwa-192x192.png';
 export const LOGO_ASSET_PATH = DEFAULT_AGENCY_LOGO_PATH;
 
-export function getTenantLogoPath(tenantId?: string | null): string {
+export function getTenantLogoPath(tenantId?: string | null, logoUrl?: string | null): string {
+  const safeCustom = sanitizeLogoUrl(logoUrl);
+  if (safeCustom) return safeCustom;
   return tenantId === 'aloha_ats' ? ALOHA_LOGO_PATH : DEFAULT_AGENCY_LOGO_PATH;
 }
 
-function pdfImageFormat(dataUrl: string): 'PNG' | 'JPEG' {
-  return dataUrl.startsWith('data:image/png') ? 'PNG' : 'JPEG';
+function pdfImageFormat(dataUrl: string): 'PNG' | 'JPEG' | 'WEBP' {
+  if (dataUrl.startsWith('data:image/png')) return 'PNG';
+  if (dataUrl.startsWith('data:image/webp')) return 'WEBP';
+  return 'JPEG';
 }
 
 async function loadImageAsDataUrl(url: string): Promise<string | null> {
@@ -42,9 +47,14 @@ async function loadImageAsDataUrl(url: string): Promise<string | null> {
   }
 }
 
-export async function exportInvoiceToPdf(invoice: Invoice, payments: Payment[] = []): Promise<void> {
+export async function exportInvoiceToPdf(
+  invoice: Invoice,
+  payments: Payment[] = [],
+  fallbackLogoUrl?: string | null
+): Promise<void> {
   const doc = new jsPDF({ unit: 'mm', format: 'a4' });
-  const logoData = await loadImageAsDataUrl(getTenantLogoPath(invoice.tenantId));
+  const logoSrc = getTenantLogoPath(invoice.tenantId, invoice.agencySnapshot?.logoUrl || fallbackLogoUrl);
+  const logoData = logoSrc.startsWith('data:image/') ? logoSrc : await loadImageAsDataUrl(logoSrc);
 
   const pageWidth = 210;
   const left = 22;
@@ -160,9 +170,32 @@ export async function exportInvoiceToPdf(invoice: Invoice, payments: Payment[] =
     y += rowH;
   }
 
-  y = Math.max(y + 12, 210);
+  y = Math.max(y + 12, 206);
+  const computedSubtotal =
+    typeof invoice.subtotal === 'number'
+      ? invoice.subtotal
+      : Number(invoice.lineItems.reduce((sum, item) => sum + (Number(item.amount) || 0), 0).toFixed(2));
+  const computedTax =
+    typeof invoice.taxAmount === 'number'
+      ? invoice.taxAmount
+      : Math.max(0, Number((invoice.totalDue - computedSubtotal).toFixed(2)));
+  const showTax = computedTax > 0.005 || Boolean(invoice.taxEnabled && (invoice.taxRate || 0) > 0);
+
+  if (showTax) {
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(9.5);
+    doc.setTextColor(71, 85, 105);
+    doc.text('Subtotal', 96, y);
+    doc.text(formatMoney(computedSubtotal, invoice.currency), right - 3, y, { align: 'right' });
+    y += 6;
+    doc.text(`VAT / Tax (${invoice.taxRate || 0}%)`, 96, y);
+    doc.text(formatMoney(computedTax, invoice.currency), right - 3, y, { align: 'right' });
+    y += 7;
+  }
+
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(11);
+  doc.setTextColor(15, 23, 42);
   doc.text(`TOTAL DUE (${invoice.currency})`, 96, y);
   doc.text(formatMoney(invoice.totalDue, invoice.currency), right - 3, y, { align: 'right' });
 
@@ -468,7 +501,10 @@ export async function exportVoucherToPdf(
   triplicateSet = false
 ): Promise<void> {
   const doc = new jsPDF({ unit: 'mm', format: 'a4' });
-  const logoData = await loadImageAsDataUrl(getTenantLogoPath(tenant.id));
+  const voucherLogoSrc = getTenantLogoPath(tenant.id, tenant.logoUrl);
+  const logoData = voucherLogoSrc.startsWith('data:image/')
+    ? voucherLogoSrc
+    : await loadImageAsDataUrl(voucherLogoSrc);
 
   const safeVNo = voucher.voucherNo.replace(/[^a-zA-Z0-9_-]/g, '_');
   if (triplicateSet) {
@@ -493,7 +529,10 @@ export async function exportStatementToPdf(
   dateTo: string
 ): Promise<void> {
   const doc = new jsPDF({ unit: 'mm', format: 'a4' });
-  const logoData = await loadImageAsDataUrl(getTenantLogoPath(tenant.id));
+  const stmtLogoSrc = getTenantLogoPath(tenant.id, tenant.logoUrl);
+  const logoData = stmtLogoSrc.startsWith('data:image/')
+    ? stmtLogoSrc
+    : await loadImageAsDataUrl(stmtLogoSrc);
 
   const left = 18;
   const right = 192;
@@ -560,7 +599,10 @@ export async function exportStatementToPdf(
 
 export async function exportLpoToPdf(lpo: LocalPurchaseOrder, tenant: Tenant): Promise<void> {
   const doc = new jsPDF({ unit: 'mm', format: 'a4' });
-  const logoData = await loadImageAsDataUrl(getTenantLogoPath(tenant.id));
+  const lpoLogoSrc = getTenantLogoPath(tenant.id, tenant.logoUrl);
+  const logoData = lpoLogoSrc.startsWith('data:image/')
+    ? lpoLogoSrc
+    : await loadImageAsDataUrl(lpoLogoSrc);
 
   const pageWidth = 210;
   const left = 18;

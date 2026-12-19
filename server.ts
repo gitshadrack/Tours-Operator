@@ -27,7 +27,12 @@ import type {
   UserRole,
   YearlyEarningsPoint,
 } from './src/types.ts';
-import { getEffectiveDocumentNumbering } from './src/types.ts';
+import {
+  computeEffectiveStatus,
+  formatMoney,
+  getEffectiveDocumentNumbering,
+  sanitizeLogoUrl,
+} from './src/types.ts';
 import {
   addDaysIso,
   computeEndDateForInterval,
@@ -38,6 +43,7 @@ import {
   hashPassword,
   PLATFORM_TENANT,
   PLATFORM_TENANT_ID,
+  recordAuditLog,
   sanitizeUser,
   saveDb,
   seedSampleTenantData,
@@ -1450,6 +1456,15 @@ app.post(
       );
     }
 
+    recordAuditLog(
+      db,
+      req.authUser!,
+      'reset',
+      'tenant',
+      tid,
+      `Reset tenant workspace (${tenant.name}); erased ${Object.values(erasedCounts).reduce((a, b) => a + b, 0)} records.`,
+      tid
+    );
     saveDb(db);
     res.json({
       reset: true,
@@ -2349,10 +2364,69 @@ app.patch('/api/erp/tenant', requireAuth, (req: AuthedRequest, res: Response) =>
   } else if (!tenant.documentNumbering) {
     tenant.documentNumbering = getEffectiveDocumentNumbering(tenant);
   }
+  if ('logoUrl' in body) {
+    const cleanLogo = sanitizeLogoUrl(body.logoUrl);
+    if (cleanLogo === null) {
+      res.status(400).json({
+        error: 'Invalid logo image. Upload a PNG, JPEG, or WebP image (under 250 KB) or provide a valid http/https URL.',
+      });
+      return;
+    }
+    tenant.logoUrl = cleanLogo;
+  }
+  if (body.overdueReminderSettings && typeof body.overdueReminderSettings === 'object') {
+    const rawSched = body.overdueReminderSettings as Record<string, unknown>;
+    const freq = Math.min(90, Math.max(1, Math.round(Number(rawSched.frequencyDays) || 7)));
+    tenant.overdueReminderSettings = {
+      enabled: Boolean(rawSched.enabled),
+      frequencyDays: freq,
+      lastAutoRunAt: tenant.overdueReminderSettings?.lastAutoRunAt || '',
+    };
+  }
 
   tenant.updatedAt = nowIso;
+  recordAuditLog(
+    db,
+    actor,
+    'settings',
+    'tenant',
+    tenant.id,
+    `Updated agency settings (${'logoUrl' in body ? 'branding/logo' : 'profile/numbering'}${body.overdueReminderSettings ? ', overdue schedule' : ''}).`
+  );
   saveDb(db);
   res.json({ tenant });
+});
+
+app.get('/api/erp/audit-logs', requireAuth, (req: AuthedRequest, res: Response) => {
+  const actor = req.authUser!;
+  if (actor.role === 'superadmin') {
+    res.status(403).json({ error: 'Use Superadmin Console endpoints for platform administration.' });
+    return;
+  }
+  if (!hasPermission(actor, 'settings') && actor.role !== 'admin' && actor.role !== 'accounts') {
+    res.status(403).json({ error: 'Only Admin, Settings, or Accounts staff can view the audit log.' });
+    return;
+  }
+  const db = getDb();
+  const actionFilter = typeof req.query.action === 'string' ? req.query.action.trim().toLowerCase() : '';
+  const search = typeof req.query.search === 'string' ? req.query.search.trim().toLowerCase() : '';
+
+  const logs = Object.values(db.auditLogs || {})
+    .filter((entry) => entry.tenantId === actor.tenantId)
+    .filter((entry) => (!actionFilter || actionFilter === 'all' ? true : entry.action === actionFilter))
+    .filter((entry) => {
+      if (!search) return true;
+      return (
+        entry.summary.toLowerCase().includes(search) ||
+        entry.actorName.toLowerCase().includes(search) ||
+        entry.entityType.toLowerCase().includes(search) ||
+        entry.entityId.toLowerCase().includes(search)
+      );
+    })
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    .slice(0, 200);
+
+  res.json({ logs });
 });
 
 // ---------------------------------------------------------------------------
@@ -2465,6 +2539,14 @@ app.post('/api/erp/payments/allocate', requireAuth, (req: AuthedRequest, res: Re
     updatedInvoices.push(item.inv);
   }
 
+  recordAuditLog(
+    db,
+    actor,
+    'payment',
+    'payments',
+    paymentId,
+    `Recorded ${cleanMethod} receipt ${newPayment.receiptNo} (${totalReceipt} ${primaryInv.currency}) at ${cleanDate} ${cleanTime} across ${validAllocs.map((a) => a.inv.invoiceNo).join(', ')}.`
+  );
   saveDb(db);
   res.status(201).json({ payment: newPayment, invoices: updatedInvoices });
 });
@@ -2616,6 +2698,9 @@ app.post('/api/erp/:collection', requireAuth, (req: AuthedRequest, res: Response
   };
 
   table[docId] = record;
+  const createLabel =
+    String(record.invoiceNo || record.voucherNo || record.lpoNo || record.bookingRef || record.name || docId).slice(0, 60);
+  recordAuditLog(db, actor, 'create', col, docId, `Created ${col.slice(0, -1)} ${createLabel}.`);
   saveDb(db);
   res.status(201).json({ item: record });
 });
@@ -2664,6 +2749,18 @@ app.patch('/api/erp/:collection/:id', requireAuth, (req: AuthedRequest, res: Res
   };
 
   table[req.params.id] = updated;
+  const updateLabel =
+    String(updated.invoiceNo || updated.voucherNo || updated.lpoNo || updated.bookingRef || updated.receiptNo || updated.name || req.params.id).slice(0, 60);
+  recordAuditLog(
+    db,
+    actor,
+    'update',
+    col,
+    req.params.id,
+    col === 'payments' && 'reconciled' in updates
+      ? `${updates.reconciled ? 'Reconciled' : 'Unreconciled'} payment ${updateLabel}.`
+      : `Updated ${col.slice(0, -1)} ${updateLabel}.`
+  );
   saveDb(db);
   res.json({ item: updated });
 });
@@ -2699,7 +2796,10 @@ app.delete('/api/erp/:collection/:id', requireAuth, (req: AuthedRequest, res: Re
     return;
   }
 
+  const deleteLabel =
+    String(existing.invoiceNo || existing.voucherNo || existing.lpoNo || existing.bookingRef || existing.name || req.params.id).slice(0, 60);
   delete table[req.params.id];
+  recordAuditLog(db, actor, 'delete', col, req.params.id, `Deleted ${col.slice(0, -1)} ${deleteLabel}.`);
   saveDb(db);
   res.json({ deleted: true, id: req.params.id });
 });
@@ -2826,6 +2926,14 @@ app.post('/api/emails/send-overdue', requireAuth, async (req: AuthedRequest, res
       inv.updatedAt = nowIso;
     }
 
+    recordAuditLog(
+      db,
+      actor,
+      'email',
+      'invoices',
+      typeof invoiceId === 'string' && invoiceId ? invoiceId : invoiceNo.trim().slice(0, 40),
+      `Dispatched overdue reminder (${deliveryMode === 'smtp_sent' ? 'SMTP' : 'outbox'}) for ${invoiceNo.trim()} to ${recipientEmail}.`
+    );
     saveDb(db);
 
     res.json({
@@ -2840,6 +2948,157 @@ app.post('/api/emails/send-overdue', requireAuth, async (req: AuthedRequest, res
       error: error instanceof Error ? error.message : 'Failed to process email dispatch.',
     });
   }
+});
+
+app.post('/api/erp/overdue/run-scheduled', requireAuth, async (req: AuthedRequest, res: Response) => {
+  const actor = req.authUser!;
+  if (actor.role === 'superadmin') {
+    res.status(403).json({ error: 'Use Superadmin Console endpoints for platform operations.' });
+    return;
+  }
+  if (!hasPermission(actor, 'overdue') && !hasPermission(actor, 'invoices')) {
+    res.status(403).json({ error: 'You do not have permission to run scheduled overdue reminders.' });
+    return;
+  }
+
+  const db = getDb();
+  const tenant = db.tenants[actor.tenantId];
+  const subCheck = enforceTenantOperationMiddleware(tenant, db, {
+    moduleRequired: 'automatedOverdueEmails',
+  });
+  if (subCheck) {
+    res.status(subCheck.status).json({ error: subCheck.error, code: subCheck.code });
+    return;
+  }
+
+  const sched = tenant.overdueReminderSettings || { enabled: false, frequencyDays: 7, lastAutoRunAt: '' };
+  const frequencyDays = Math.min(90, Math.max(1, Math.round(Number(sched.frequencyDays) || 7)));
+  const cooldownMs = frequencyDays * 86_400_000;
+  const nowMs = Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+  const originUrl =
+    typeof req.body?.portalOrigin === 'string' && /^https?:\/\//i.test(req.body.portalOrigin)
+      ? req.body.portalOrigin
+      : process.env.APP_URL || '';
+
+  const overdueInvoices = Object.values(db.invoices).filter(
+    (inv) => inv.tenantId === tenant.id && computeEffectiveStatus(inv) === 'overdue' && isValidEmail(inv.customerEmail)
+  );
+
+  const smtp = getSmtpConfig();
+  const transporter = smtp.configured
+    ? nodemailer.createTransport({
+        host: smtp.host,
+        port: smtp.port,
+        secure: smtp.port === 465,
+        auth: { user: smtp.user, pass: smtp.pass },
+      })
+    : null;
+
+  let processed = 0;
+  let smtpSent = 0;
+  let outboxQueued = 0;
+  let skippedRecent = 0;
+
+  for (const inv of overdueInvoices) {
+    const lastSentMs = inv.lastReminderSentAt ? new Date(inv.lastReminderSentAt).getTime() : 0;
+    if (lastSentMs && !Number.isNaN(lastSentMs) && nowMs - lastSentMs < cooldownMs) {
+      skippedRecent += 1;
+      continue;
+    }
+
+    const balance = Math.max(0, inv.totalDue - inv.paidAmount);
+    const amountDueLabel = formatMoney(balance, inv.currency);
+    const portalUrl = originUrl
+      ? `${originUrl.replace(/\/$/, '')}/?portal=1&tenant=${encodeURIComponent(tenant.id)}&invoice=${encodeURIComponent(inv.id)}`
+      : '';
+    const subject = `Payment Reminder: Overdue Invoice ${inv.invoiceNo} — ${tenant.name}`;
+    const bodyText = [
+      `Dear ${inv.customerName || 'Valued Client'},`,
+      '',
+      `This is a reminder from ${tenant.name} that Invoice ${inv.invoiceNo}${
+        inv.lpoNo ? ` (LPO: ${inv.lpoNo})` : ''
+      } had a due date of ${inv.dueDate || 'Past Due'} and currently has an outstanding balance of ${amountDueLabel}.`,
+      '',
+      portalUrl
+        ? `You can view your invoice PDF and complete a secure online payment directly through our client portal:\n${portalUrl}`
+        : '',
+      '',
+      `If payment has already been remitted, please share your confirmation reference by replying to ${
+        tenant.email || 'our accounts team'
+      }.`,
+      '',
+      `Warm regards,`,
+      `${tenant.name}`,
+      `${tenant.phone || ''}`,
+    ]
+      .filter((line, idx, arr) => !(line === '' && arr[idx - 1] === ''))
+      .join('\n');
+
+    let deliveryMode: 'smtp_sent' | 'outbox_queued' = 'outbox_queued';
+    if (transporter) {
+      try {
+        await transporter.sendMail({
+          from: smtp.from,
+          replyTo: isValidEmail(tenant.email) ? tenant.email : undefined,
+          to: inv.customerEmail,
+          subject,
+          text: bodyText,
+        });
+        deliveryMode = 'smtp_sent';
+        smtpSent += 1;
+      } catch (err) {
+        console.error('Scheduled reminder SMTP failure for', inv.invoiceNo, err);
+        outboxQueued += 1;
+      }
+    } else {
+      outboxQueued += 1;
+    }
+
+    const logId = makeSafeId('elog');
+    db.emailLogs[logId] = {
+      id: logId,
+      tenantId: tenant.id,
+      invoiceId: inv.id,
+      invoiceNo: inv.invoiceNo.slice(0, 40),
+      recipientEmail: inv.customerEmail,
+      subject: subject.slice(0, 240),
+      bodyPreview: bodyText.slice(0, 1950),
+      deliveryMode,
+      sentByUid: actor.id,
+      createdAt: nowIso,
+    };
+    inv.lastReminderSentAt = nowIso;
+    inv.reminderCount = (inv.reminderCount || 0) + 1;
+    inv.updatedAt = nowIso;
+    processed += 1;
+  }
+
+  tenant.overdueReminderSettings = {
+    enabled: Boolean(sched.enabled),
+    frequencyDays,
+    lastAutoRunAt: nowIso,
+  };
+  tenant.updatedAt = nowIso;
+
+  recordAuditLog(
+    db,
+    actor,
+    'email',
+    'overdue_schedule',
+    tenant.id,
+    `Scheduled reminder run processed ${processed} overdue invoice(s) (${smtpSent} SMTP, ${outboxQueued} queued, ${skippedRecent} skipped within ${frequencyDays}d cooldown).`
+  );
+  saveDb(db);
+
+  res.json({
+    processed,
+    smtpSent,
+    outboxQueued,
+    skippedRecent,
+    lastAutoRunAt: nowIso,
+    overdueReminderSettings: tenant.overdueReminderSettings,
+  });
 });
 
 app.post('/api/payments/authorize', requireAuth, async (req: AuthedRequest, res: Response) => {

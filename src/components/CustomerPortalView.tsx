@@ -956,7 +956,7 @@ export const CustomerPortalView: React.FC<CustomerPortalViewProps> = ({
                               </button>
                               <button
                                 type="button"
-                                onClick={() => void exportInvoiceToPdf(inv, scopedPayments)}
+                                onClick={() => void exportInvoiceToPdf(inv, scopedPayments, tenant?.logoUrl)}
                                 className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium border border-slate-200 rounded text-slate-800 hover:bg-slate-50"
                               >
                                 <Download className="w-3 h-3" />
@@ -991,7 +991,7 @@ export const CustomerPortalView: React.FC<CustomerPortalViewProps> = ({
                   </button>
                   <button
                     type="button"
-                    onClick={() => void exportInvoiceToPdf(selectedInvoice, scopedPayments)}
+                    onClick={() => void exportInvoiceToPdf(selectedInvoice, scopedPayments, tenant?.logoUrl)}
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-emerald-800 text-white rounded-md hover:bg-emerald-900"
                   >
                     <Download className="w-3.5 h-3.5" />
@@ -999,7 +999,11 @@ export const CustomerPortalView: React.FC<CustomerPortalViewProps> = ({
                   </button>
                 </div>
               </div>
-              <InvoicePreviewDocument invoice={selectedInvoice} payments={scopedPayments} />
+              <InvoicePreviewDocument
+                invoice={selectedInvoice}
+                payments={scopedPayments}
+                fallbackLogoUrl={tenant?.logoUrl}
+              />
             </div>
           )}
         </div>

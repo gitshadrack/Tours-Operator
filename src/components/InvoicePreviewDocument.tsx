@@ -12,15 +12,26 @@ interface InvoicePreviewDocumentProps {
   invoice: Invoice;
   baseCurrency?: string;
   payments?: Payment[];
+  fallbackLogoUrl?: string | null;
 }
 
 export const InvoicePreviewDocument: React.FC<InvoicePreviewDocumentProps> = ({
   invoice,
   baseCurrency,
   payments = [],
+  fallbackLogoUrl,
 }) => {
   const balanceDue = Math.max(0, invoice.totalDue - invoice.paidAmount);
   const showFx = Boolean(invoice.fxRateToBase && invoice.fxRateToBase !== 1 && baseCurrency && baseCurrency !== invoice.currency);
+  const computedSubtotal =
+    typeof invoice.subtotal === 'number'
+      ? invoice.subtotal
+      : Number(invoice.lineItems.reduce((sum, item) => sum + (Number(item.amount) || 0), 0).toFixed(2));
+  const computedTax =
+    typeof invoice.taxAmount === 'number'
+      ? invoice.taxAmount
+      : Math.max(0, Number((invoice.totalDue - computedSubtotal).toFixed(2)));
+  const showTax = computedTax > 0.005 || Boolean(invoice.taxEnabled && (invoice.taxRate || 0) > 0);
   const installments = useMemo(
     () => getInvoicePaymentInstallments(invoice, payments),
     [invoice, payments]
@@ -32,7 +43,7 @@ export const InvoicePreviewDocument: React.FC<InvoicePreviewDocumentProps> = ({
       <div className="flex items-start gap-5 pb-5 border-b border-slate-200">
         <div className="w-20 h-20 shrink-0 flex items-center justify-center bg-white">
           <img
-            src={getTenantLogoPath(invoice.tenantId)}
+            src={getTenantLogoPath(invoice.tenantId, invoice.agencySnapshot?.logoUrl || fallbackLogoUrl)}
             alt={`${invoice.agencySnapshot.name} emblem`}
             referrerPolicy="no-referrer"
             className="w-20 h-20 object-contain"
@@ -146,6 +157,18 @@ export const InvoicePreviewDocument: React.FC<InvoicePreviewDocumentProps> = ({
 
       {/* Totals */}
       <div className="mt-8 flex flex-col items-end space-y-2">
+        {showTax && (
+          <div className="w-full max-w-xs space-y-1 text-xs text-slate-600 pb-1">
+            <div className="flex items-center justify-between">
+              <span>Subtotal</span>
+              <span className="font-mono-nums">{formatMoney(computedSubtotal, invoice.currency)}</span>
+            </div>
+            <div className="flex items-center justify-between">
+              <span>VAT / Tax ({invoice.taxRate || 0}%)</span>
+              <span className="font-mono-nums">{formatMoney(computedTax, invoice.currency)}</span>
+            </div>
+          </div>
+        )}
         <div className="w-full max-w-xs flex items-center justify-between text-sm font-bold text-slate-950 pt-2 border-t border-slate-200">
           <span>TOTAL DUE ({invoice.currency})</span>
           <span className="font-mono-nums text-base">{formatMoney(invoice.totalDue, invoice.currency)}</span>

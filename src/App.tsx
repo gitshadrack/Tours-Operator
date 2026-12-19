@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Building2,
   CalendarDays,
@@ -19,6 +19,7 @@ import {
   ShieldCheck,
   Undo2,
   Users,
+  WifiOff,
 } from 'lucide-react';
 import {
   apiFetchBootstrap,
@@ -27,31 +28,22 @@ import {
   apiSendOverdueEmail,
   apiStopImpersonation,
   AuthResponse,
+  clearOfflineSnapshot,
   getAuthToken,
   LiveFxRatesResponse,
+  loadOfflineSnapshot,
   setAuthToken,
   setOnUnauthorizedHandler,
   SubscriptionStateInfo,
 } from './api/client';
 import { AppLaunchLoader } from './components/AppLaunchLoader';
-import { BookingsWorkspace } from './components/BookingsWorkspace';
-import { ContactsWorkspace } from './components/ContactsWorkspace';
-import { CustomerPortalView } from './components/CustomerPortalView';
 import { DashboardView } from './components/DashboardView';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { InvoicesWorkspace } from './components/InvoicesWorkspace';
-import { LposWorkspace } from './components/LposWorkspace';
 import { OfflineIndicator } from './components/OfflineIndicator';
-import { OverdueNotificationsView } from './components/OverdueNotificationsView';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { REPORT_MENU_ITEMS, ReportId } from './components/reports/reportTypes';
-import { ReportsHubView } from './components/ReportsHubView';
-import { SubscriptionAndAgencyView } from './components/SubscriptionAndAgencyView';
-import { SubscriptionExpiredView } from './components/SubscriptionExpiredView';
-import { SuperadminConsoleView } from './components/SuperadminConsoleView';
-import { UsersManagementView } from './components/UsersManagementView';
-import { VouchersWorkspace } from './components/VouchersWorkspace';
 import { WorkspaceOnboarding } from './components/WorkspaceOnboarding';
+
 import {
   AppPermission,
   Booking,
@@ -77,6 +69,56 @@ import {
   Voucher,
 } from './types';
 import { getTenantLogoPath } from './utils/pdfExport';
+
+const BookingsWorkspace = React.lazy(() =>
+  import('./components/BookingsWorkspace').then((m) => ({ default: m.BookingsWorkspace }))
+);
+const ContactsWorkspace = React.lazy(() =>
+  import('./components/ContactsWorkspace').then((m) => ({ default: m.ContactsWorkspace }))
+);
+const CustomerPortalView = React.lazy(() =>
+  import('./components/CustomerPortalView').then((m) => ({ default: m.CustomerPortalView }))
+);
+const InvoicesWorkspace = React.lazy(() =>
+  import('./components/InvoicesWorkspace').then((m) => ({ default: m.InvoicesWorkspace }))
+);
+const LposWorkspace = React.lazy(() =>
+  import('./components/LposWorkspace').then((m) => ({ default: m.LposWorkspace }))
+);
+const OverdueNotificationsView = React.lazy(() =>
+  import('./components/OverdueNotificationsView').then((m) => ({
+    default: m.OverdueNotificationsView,
+  }))
+);
+const ReportsHubView = React.lazy(() =>
+  import('./components/ReportsHubView').then((m) => ({ default: m.ReportsHubView }))
+);
+const SubscriptionAndAgencyView = React.lazy(() =>
+  import('./components/SubscriptionAndAgencyView').then((m) => ({
+    default: m.SubscriptionAndAgencyView,
+  }))
+);
+const SubscriptionExpiredView = React.lazy(() =>
+  import('./components/SubscriptionExpiredView').then((m) => ({
+    default: m.SubscriptionExpiredView,
+  }))
+);
+const SuperadminConsoleView = React.lazy(() =>
+  import('./components/SuperadminConsoleView').then((m) => ({ default: m.SuperadminConsoleView }))
+);
+const UsersManagementView = React.lazy(() =>
+  import('./components/UsersManagementView').then((m) => ({ default: m.UsersManagementView }))
+);
+const VouchersWorkspace = React.lazy(() =>
+  import('./components/VouchersWorkspace').then((m) => ({ default: m.VouchersWorkspace }))
+);
+
+const WorkspaceSuspenseFallback = () => (
+  <div className="bg-white border border-slate-200 rounded-lg p-10 flex items-center justify-center gap-3 text-xs text-slate-600">
+    <RefreshCw className="w-4 h-4 animate-spin text-emerald-700" />
+    <span>Loading workspace module...</span>
+  </div>
+);
 
 type NavSection =
   | 'dashboard'
@@ -111,6 +153,7 @@ function AppShell() {
   const loginLoaderTimerRef = useRef<number | null>(null);
   const loginExitTimerRef = useRef<number | null>(null);
   const [sessionNotice, setSessionNotice] = useState<string | null>(null);
+  const [offlineCachedAt, setOfflineCachedAt] = useState<string | null>(null);
   const [registeringNewBusiness, setRegisteringNewBusiness] = useState(false);
 
   const [activeBranchCode, setActiveBranchCode] = useState<string>('ATS');
@@ -173,8 +216,7 @@ function AppShell() {
     };
   }, []);
 
-  const refreshBootstrap = useCallback(async () => {
-    const data = await apiFetchBootstrap();
+  const applyBootstrapData = useCallback((data: Awaited<ReturnType<typeof apiFetchBootstrap>>) => {
     setCurrentUser(data.user);
     setActiveTenant(data.tenant);
     setImpersonatedBy(data.impersonatedBy || null);
@@ -194,6 +236,26 @@ function AppShell() {
     setEmailLogs(data.emailLogs);
     setTenantUsers(data.users);
   }, []);
+
+  const refreshBootstrap = useCallback(async () => {
+    try {
+      const data = await apiFetchBootstrap();
+      setOfflineCachedAt(null);
+      applyBootstrapData(data);
+    } catch (err) {
+      const isOfflineErr =
+        (typeof navigator !== 'undefined' && !navigator.onLine) || err instanceof TypeError;
+      if (isOfflineErr) {
+        const cached = loadOfflineSnapshot(currentUser?.id, activeTenant?.id);
+        if (cached) {
+          applyBootstrapData(cached.data);
+          setOfflineCachedAt(cached.cachedAt);
+          return;
+        }
+      }
+      throw err;
+    }
+  }, [applyBootstrapData, currentUser?.id, activeTenant?.id]);
 
   const handleAuthSuccess = useCallback(
     async (auth: AuthResponse, options?: { showLoginLoader?: boolean }) => {
@@ -318,6 +380,8 @@ function AppShell() {
     setAdjustments([]);
     setEmailLogs([]);
     setTenantUsers([]);
+    setOfflineCachedAt(null);
+    clearOfflineSnapshot();
     setRegisteringNewBusiness(false);
     setActiveSection('dashboard');
   }, []);
@@ -348,8 +412,19 @@ function AppShell() {
           await handleAuthSuccess(auth, { showLoginLoader: false });
         }
       })
-      .catch(() => {
+      .catch((err) => {
         if (!cancelled) {
+          const isOfflineErr =
+            (typeof navigator !== 'undefined' && !navigator.onLine) || err instanceof TypeError;
+          if (isOfflineErr) {
+            const cached = loadOfflineSnapshot();
+            if (cached) {
+              applyBootstrapData(cached.data);
+              setOfflineCachedAt(cached.cachedAt);
+              setActiveSection(cached.data.user.role === 'client' ? 'portal' : 'dashboard');
+              return;
+            }
+          }
           setAuthToken(null);
         }
       })
@@ -361,7 +436,7 @@ function AppShell() {
     return () => {
       cancelled = true;
     };
-  }, [handleAuthSuccess]);
+  }, [handleAuthSuccess, applyBootstrapData]);
 
   const activeRole: UserRole = currentUser?.role || 'reservations';
   const activePermissions: AppPermission[] = useMemo(
@@ -528,12 +603,14 @@ function AppShell() {
   if (currentUser.role === 'superadmin') {
     return (
       <>
-        <SuperadminConsoleView
-          currentUserDisplayName={currentUser.displayName}
-          currentUsername={currentUser.username}
-          onImpersonateSuccess={handleAuthSuccess}
-          onSignOut={handleSignOut}
-        />
+        <Suspense fallback={<WorkspaceSuspenseFallback />}>
+          <SuperadminConsoleView
+            currentUserDisplayName={currentUser.displayName}
+            currentUsername={currentUser.username}
+            onImpersonateSuccess={handleAuthSuccess}
+            onSignOut={handleSignOut}
+          />
+        </Suspense>
         {activeLoaderOverlay}
       </>
     );
@@ -543,17 +620,19 @@ function AppShell() {
   if (subscriptionState?.isLocked && platformSettings) {
     return (
       <>
-        <SubscriptionExpiredView
-          tenant={activeTenant}
-          currentUser={currentUser}
-          impersonatedBy={impersonatedBy}
-          subscriptionState={subscriptionState}
-          availablePackages={availablePackages}
-          platformSettings={platformSettings}
-          onRefresh={refreshBootstrap}
-          onStopImpersonation={impersonatedBy ? handleStopImpersonation : undefined}
-          onSignOut={handleSignOut}
-        />
+        <Suspense fallback={<WorkspaceSuspenseFallback />}>
+          <SubscriptionExpiredView
+            tenant={activeTenant}
+            currentUser={currentUser}
+            impersonatedBy={impersonatedBy}
+            subscriptionState={subscriptionState}
+            availablePackages={availablePackages}
+            platformSettings={platformSettings}
+            onRefresh={refreshBootstrap}
+            onStopImpersonation={impersonatedBy ? handleStopImpersonation : undefined}
+            onSignOut={handleSignOut}
+          />
+        </Suspense>
         {activeLoaderOverlay}
       </>
     );
@@ -582,7 +661,7 @@ function AppShell() {
         <header className="no-print bg-white border-b border-slate-200 px-6 py-4 flex items-center justify-between gap-8">
           <div className="flex items-center gap-3 min-w-0">
             <img
-              src={getTenantLogoPath(activeTenant.id)}
+              src={getTenantLogoPath(activeTenant.id, activeTenant.logoUrl)}
               alt={activeTenant.name}
               referrerPolicy="no-referrer"
               className="w-8 h-8 rounded object-contain border border-slate-200 p-0.5 bg-white shrink-0"
@@ -606,20 +685,22 @@ function AppShell() {
           </div>
         </header>
         <main className="max-w-6xl mx-auto p-6">
-          <CustomerPortalView
-            userUid={currentUser.id}
-            userEmail={currentUser.email || ''}
-            userContactId={currentUser.contactId}
-            tenant={activeTenant}
-            clientContacts={contacts}
-            bookings={bookings}
-            invoices={invoices}
-            payments={payments}
-            bookingRequests={bookingRequests}
-            initialTenantId={activeTenant.id}
-            initialInvoiceId={portalInvoiceId}
-            onRefresh={refreshBootstrap}
-          />
+          <Suspense fallback={<WorkspaceSuspenseFallback />}>
+            <CustomerPortalView
+              userUid={currentUser.id}
+              userEmail={currentUser.email || ''}
+              userContactId={currentUser.contactId}
+              tenant={activeTenant}
+              clientContacts={contacts}
+              bookings={bookings}
+              invoices={invoices}
+              payments={payments}
+              bookingRequests={bookingRequests}
+              initialTenantId={activeTenant.id}
+              initialInvoiceId={portalInvoiceId}
+              onRefresh={refreshBootstrap}
+            />
+          </Suspense>
         </main>
         {activeLoaderOverlay}
       </div>
@@ -697,7 +778,7 @@ function AppShell() {
           {!isSidebarCollapsed && (
             <div className="flex items-center gap-2.5 min-w-0">
               <img
-                src={getTenantLogoPath(activeTenant.id)}
+                src={getTenantLogoPath(activeTenant.id, activeTenant.logoUrl)}
                 alt="Logo"
                 referrerPolicy="no-referrer"
                 className="w-8 h-8 rounded object-contain bg-white p-0.5 shrink-0"
@@ -1029,6 +1110,27 @@ function AppShell() {
         </header>
 
         <main className="flex-1 p-6 max-w-[1440px] w-full mx-auto space-y-5">
+          {offlineCachedAt && (
+            <div className="no-print bg-amber-50 border border-amber-200 rounded-lg px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs text-amber-950">
+              <div className="inline-flex items-center gap-2">
+                <WifiOff className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+                <span>
+                  <span className="font-semibold">Offline Read-Only Snapshot:</span> Viewing data cached{' '}
+                  <span className="font-mono-nums">
+                    {offlineCachedAt.slice(0, 10)} {offlineCachedAt.slice(11, 16)}
+                  </span>
+                  . Reconnect to save new changes.
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => void refreshBootstrap()}
+                className="px-2.5 py-1 font-semibold border border-amber-300 bg-white rounded hover:bg-amber-100 whitespace-nowrap"
+              >
+                Retry Sync
+              </button>
+            </div>
+          )}
           {(subscriptionState?.effectiveStatus === 'Trial' ||
             subscriptionState?.effectiveStatus === 'Waiting Approval') && (
             <div className="no-print bg-amber-50 border border-amber-200 rounded-lg px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs text-amber-950">
@@ -1053,6 +1155,7 @@ function AppShell() {
               )}
             </div>
           )}
+          <Suspense fallback={<WorkspaceSuspenseFallback />}>
           {activeSection === 'dashboard' && (
             <DashboardView
               key={activeTenant.id}
@@ -1293,6 +1396,7 @@ function AppShell() {
               onSendReminder={sendOverdueReminder}
               onRunBatchReminders={runBatchReminders}
               onNavigatePlans={() => setActiveSection('settings')}
+              onRefresh={refreshBootstrap}
             />
           )}
 
@@ -1342,6 +1446,7 @@ function AppShell() {
               onRefresh={refreshBootstrap}
             />
           )}
+          </Suspense>
         </main>
       </div>
       {activeLoaderOverlay}

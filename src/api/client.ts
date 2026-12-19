@@ -1,5 +1,6 @@
 import type {
   AppPermission,
+  AuditLogEntry,
   Booking,
   BookingRequest,
   Contact,
@@ -26,26 +27,99 @@ import type {
 } from '../types';
 
 const SESSION_TOKEN_KEY = 'tour_erp_session_token';
+const OFFLINE_CACHE_KEY = 'tour_erp_offline_snapshot_v1';
+
+export interface OfflineSnapshotEnvelope {
+  cachedAt: string;
+  userId: string;
+  tenantId: string;
+  data: BootstrapResponse;
+}
 
 function readStoredToken(): string | null {
   try {
-    return typeof window !== 'undefined' ? window.sessionStorage.getItem(SESSION_TOKEN_KEY) : null;
+    if (typeof window === 'undefined') return null;
+    return (
+      window.sessionStorage.getItem(SESSION_TOKEN_KEY) ||
+      window.localStorage.getItem(SESSION_TOKEN_KEY)
+    );
   } catch {
     return null;
+  }
+}
+
+export function isPersistentSession(): boolean {
+  try {
+    return typeof window !== 'undefined' && Boolean(window.localStorage.getItem(SESSION_TOKEN_KEY));
+  } catch {
+    return false;
+  }
+}
+
+export function saveOfflineSnapshot(data: BootstrapResponse): void {
+  try {
+    if (typeof window === 'undefined') return;
+    if (!data?.user?.id || !data?.tenant?.id || data.subscriptionState?.isLocked) return;
+    const envelope: OfflineSnapshotEnvelope = {
+      cachedAt: new Date().toISOString(),
+      userId: data.user.id,
+      tenantId: data.tenant.id,
+      data,
+    };
+    window.localStorage.setItem(OFFLINE_CACHE_KEY, JSON.stringify(envelope));
+  } catch {
+    // Ignore storage quota restrictions
+  }
+}
+
+export function loadOfflineSnapshot(
+  expectedUserId?: string,
+  expectedTenantId?: string
+): OfflineSnapshotEnvelope | null {
+  try {
+    if (typeof window === 'undefined') return null;
+    const raw = window.localStorage.getItem(OFFLINE_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as OfflineSnapshotEnvelope;
+    if (!parsed?.cachedAt || !parsed?.data?.user || !parsed?.data?.tenant) return null;
+    if (expectedUserId && parsed.userId !== expectedUserId) return null;
+    if (expectedTenantId && parsed.tenantId !== expectedTenantId) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function clearOfflineSnapshot(): void {
+  try {
+    if (typeof window !== 'undefined') {
+      window.localStorage.removeItem(OFFLINE_CACHE_KEY);
+    }
+  } catch {
+    // Ignore storage restrictions
   }
 }
 
 let inMemoryAuthToken: string | null = readStoredToken();
 let onUnauthorizedHandler: ((message: string) => void) | null = null;
 
-export function setAuthToken(token: string | null): void {
+export function setAuthToken(token: string | null, rememberMe?: boolean): void {
   inMemoryAuthToken = token;
   try {
     if (typeof window !== 'undefined') {
-      if (token) {
-        window.sessionStorage.setItem(SESSION_TOKEN_KEY, token);
-      } else {
+      if (!token) {
         window.sessionStorage.removeItem(SESSION_TOKEN_KEY);
+        window.localStorage.removeItem(SESSION_TOKEN_KEY);
+        clearOfflineSnapshot();
+      } else {
+        const persist = rememberMe !== undefined ? rememberMe : isPersistentSession();
+        if (persist) {
+          window.localStorage.setItem(SESSION_TOKEN_KEY, token);
+          window.sessionStorage.removeItem(SESSION_TOKEN_KEY);
+        } else {
+          window.sessionStorage.setItem(SESSION_TOKEN_KEY, token);
+          window.localStorage.removeItem(SESSION_TOKEN_KEY);
+        }
       }
     }
   } catch {
@@ -223,7 +297,7 @@ export async function apiLogin(payload: LoginPayload): Promise<AuthResponse> {
     method: 'POST',
     body: JSON.stringify(payload),
   });
-  setAuthToken(data.token);
+  setAuthToken(data.token, Boolean(payload.rememberMe));
   return data;
 }
 
@@ -232,7 +306,7 @@ export async function apiRegisterBusiness(payload: RegisterBusinessPayload): Pro
     method: 'POST',
     body: JSON.stringify(payload),
   });
-  setAuthToken(data.token);
+  setAuthToken(data.token, true);
   return data;
 }
 
@@ -248,8 +322,10 @@ export async function apiRestoreSession(): Promise<AuthResponse> {
   return apiFetch<AuthResponse>('/api/auth/session');
 }
 
-export function apiFetchBootstrap(): Promise<BootstrapResponse> {
-  return apiFetch<BootstrapResponse>('/api/erp/bootstrap');
+export async function apiFetchBootstrap(): Promise<BootstrapResponse> {
+  const data = await apiFetch<BootstrapResponse>('/api/erp/bootstrap');
+  saveOfflineSnapshot(data);
+  return data;
 }
 
 export function apiUpdateTenant(payload: Record<string, unknown>): Promise<{ tenant: Tenant }> {
@@ -357,6 +433,35 @@ export function apiSendOverdueEmail(payload: Record<string, unknown>): Promise<{
   return apiFetch('/api/emails/send-overdue', {
     method: 'POST',
     body: JSON.stringify(payload),
+  });
+}
+
+export function apiFetchAuditLogs(params?: {
+  action?: string;
+  search?: string;
+}): Promise<{ logs: AuditLogEntry[] }> {
+  const qs = new URLSearchParams();
+  if (params?.action && params.action !== 'all') qs.set('action', params.action);
+  if (params?.search?.trim()) qs.set('search', params.search.trim());
+  const suffix = qs.toString() ? `?${qs.toString()}` : '';
+  return apiFetch<{ logs: AuditLogEntry[] }>(`/api/erp/audit-logs${suffix}`);
+}
+
+export function apiRunScheduledOverdue(portalOrigin?: string): Promise<{
+  processed: number;
+  smtpSent: number;
+  outboxQueued: number;
+  skippedRecent: number;
+  lastAutoRunAt: string;
+  overdueReminderSettings: {
+    enabled: boolean;
+    frequencyDays: number;
+    lastAutoRunAt?: string;
+  };
+}> {
+  return apiFetch('/api/erp/overdue/run-scheduled', {
+    method: 'POST',
+    body: JSON.stringify({ portalOrigin }),
   });
 }
 

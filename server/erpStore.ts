@@ -3,6 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import type {
   AppPermission,
+  AuditLogEntry,
   Booking,
   BookingRequest,
   Contact,
@@ -47,6 +48,7 @@ export interface ErpDatabase {
   tripExpenses: Record<string, TripExpense>;
   adjustments: Record<string, LedgerAdjustment>;
   emailLogs: Record<string, EmailLog>;
+  auditLogs: Record<string, AuditLogEntry>;
   subscriptionTransactions: Record<string, SubscriptionTransaction>;
   subscriptionInvoices: Record<string, SubscriptionInvoice>;
 }
@@ -1021,6 +1023,7 @@ function createInitialDatabase(): ErpDatabase {
     tripExpenses: {},
     adjustments: {},
     emailLogs: {},
+    auditLogs: {},
     subscriptionTransactions: {},
     subscriptionInvoices: {},
   };
@@ -1055,6 +1058,10 @@ function ensurePlatformDefaults(db: ErpDatabase): boolean {
   }
   if (!db.lpos) {
     db.lpos = {};
+    changed = true;
+  }
+  if (!db.auditLogs) {
+    db.auditLogs = {};
     changed = true;
   }
 
@@ -1170,3 +1177,46 @@ export function saveDb(db: ErpDatabase): void {
   fs.writeFileSync(TEMP_PATH, JSON.stringify(db, null, 2), 'utf8');
   fs.renameSync(TEMP_PATH, STORE_PATH);
 }
+
+const MAX_AUDIT_LOGS_PER_TENANT = 500;
+
+export function recordAuditLog(
+  db: ErpDatabase,
+  actor: Pick<ErpUser, 'id' | 'tenantId' | 'displayName' | 'username' | 'role'>,
+  action: AuditLogEntry['action'],
+  entityType: string,
+  entityId: string,
+  summary: string,
+  targetTenantId?: string
+): AuditLogEntry {
+  if (!db.auditLogs) {
+    db.auditLogs = {};
+  }
+  const tid = targetTenantId || actor.tenantId;
+  const id = `aud_${Date.now().toString(36)}_${crypto.randomBytes(4).toString('hex')}`;
+  const entry: AuditLogEntry = {
+    id,
+    tenantId: tid,
+    actorUid: actor.id,
+    actorName: (actor.displayName || actor.username || 'Staff').slice(0, 100),
+    actorRole: actor.role,
+    action,
+    entityType: entityType.slice(0, 60),
+    entityId: entityId.slice(0, 100),
+    summary: summary.slice(0, 320),
+    createdAt: new Date().toISOString(),
+  };
+  db.auditLogs[id] = entry;
+
+  // Prune oldest entries for this tenant beyond cap
+  const tenantEntries = Object.values(db.auditLogs)
+    .filter((e) => e.tenantId === tid)
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  if (tenantEntries.length > MAX_AUDIT_LOGS_PER_TENANT) {
+    for (const old of tenantEntries.slice(MAX_AUDIT_LOGS_PER_TENANT)) {
+      delete db.auditLogs[old.id];
+    }
+  }
+  return entry;
+}
+

@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { AlertCircle, CheckCircle2, Mail, Send, ShieldCheck } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Clock, Mail, Send, ShieldCheck } from 'lucide-react';
+import { apiRunScheduledOverdue, apiUpdateTenant } from '../api/client';
 import { computeEffectiveStatus, EmailLog, formatMoney, Invoice, SUBSCRIPTION_PLANS, Tenant } from '../types';
 
 interface OverdueNotificationsViewProps {
@@ -9,6 +10,7 @@ interface OverdueNotificationsViewProps {
   onSendReminder: (invoice: Invoice) => Promise<void>;
   onRunBatchReminders: (targets: Invoice[]) => Promise<number>;
   onNavigatePlans: () => void;
+  onRefresh?: () => Promise<void>;
 }
 
 export const OverdueNotificationsView: React.FC<OverdueNotificationsViewProps> = ({
@@ -18,9 +20,21 @@ export const OverdueNotificationsView: React.FC<OverdueNotificationsViewProps> =
   onSendReminder,
   onRunBatchReminders,
   onNavigatePlans,
+  onRefresh,
 }) => {
   const [smtpConfigured, setSmtpConfigured] = useState<boolean | null>(null);
   const [runningBatch, setRunningBatch] = useState(false);
+  const [runningScheduled, setRunningScheduled] = useState(false);
+  const [savingSchedule, setSavingSchedule] = useState(false);
+  const [schedEnabled, setSchedEnabled] = useState<boolean>(
+    Boolean(tenant.overdueReminderSettings?.enabled)
+  );
+  const [schedFreqDays, setSchedFreqDays] = useState<number>(
+    tenant.overdueReminderSettings?.frequencyDays || 7
+  );
+  const [lastAutoRunAt, setLastAutoRunAt] = useState<string>(
+    tenant.overdueReminderSettings?.lastAutoRunAt || ''
+  );
   const [sendingId, setSendingId] = useState<string | null>(null);
   const [selectedLog, setSelectedLog] = useState<EmailLog | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -65,6 +79,52 @@ export const OverdueNotificationsView: React.FC<OverdueNotificationsViewProps> =
       setFeedback(`Reminder logged & dispatched for ${inv.invoiceNo} (${inv.customerEmail}).`);
     } finally {
       setSendingId(null);
+    }
+  };
+
+  const handleSaveSchedule = async () => {
+    setSavingSchedule(true);
+    setFeedback(null);
+    try {
+      const freq = Math.min(90, Math.max(1, Math.round(Number(schedFreqDays) || 7)));
+      await apiUpdateTenant({
+        overdueReminderSettings: {
+          enabled: schedEnabled,
+          frequencyDays: freq,
+        },
+      });
+      setSchedFreqDays(freq);
+      await onRefresh?.();
+      setFeedback(
+        schedEnabled
+          ? `Automated schedule saved — eligible overdue invoices reminded every ${freq} day(s).`
+          : 'Automated overdue reminder schedule paused.'
+      );
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : 'Unable to save reminder schedule.');
+    } finally {
+      setSavingSchedule(false);
+    }
+  };
+
+  const handleRunScheduled = async () => {
+    if (!automatedEmailsEnabled) {
+      onNavigatePlans();
+      return;
+    }
+    setRunningScheduled(true);
+    setFeedback(null);
+    try {
+      const res = await apiRunScheduledOverdue(window.location.origin);
+      setLastAutoRunAt(res.lastAutoRunAt);
+      await onRefresh?.();
+      setFeedback(
+        `Scheduled check complete: ${res.processed} reminder(s) processed (${res.smtpSent} SMTP sent, ${res.outboxQueued} queued, ${res.skippedRecent} skipped within cooldown).`
+      );
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : 'Unable to run scheduled reminders.');
+    } finally {
+      setRunningScheduled(false);
     }
   };
 
@@ -118,6 +178,64 @@ export const OverdueNotificationsView: React.FC<OverdueNotificationsViewProps> =
           {feedback}
         </div>
       )}
+
+      {/* Automated Schedule Settings */}
+      <div className="bg-white border border-slate-200 rounded-lg p-5 flex flex-wrap items-center justify-between gap-4">
+        <div className="flex items-start gap-3">
+          <Clock className="w-4 h-4 text-emerald-800 mt-0.5 shrink-0" />
+          <div className="space-y-1">
+            <div className="text-sm font-semibold text-slate-900">Recurring Reminder Schedule</div>
+            <p className="text-xs text-slate-600">
+              Skip invoices already reminded within the repeat cooldown window.
+              {lastAutoRunAt && (
+                <span className="ml-1.5 font-mono-nums text-slate-500">
+                  Last run: {lastAutoRunAt.slice(0, 10)} {lastAutoRunAt.slice(11, 16)}
+                </span>
+              )}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-3 text-xs">
+          <label className="inline-flex items-center gap-2 cursor-pointer text-slate-700 font-medium">
+            <input
+              type="checkbox"
+              checked={schedEnabled}
+              onChange={(e) => setSchedEnabled(e.target.checked)}
+              className="rounded border-slate-300 text-emerald-800"
+            />
+            Enable Schedule
+          </label>
+          <div className="inline-flex items-center gap-1.5">
+            <span className="text-slate-500">Every</span>
+            <input
+              type="number"
+              min={1}
+              max={90}
+              value={schedFreqDays}
+              onChange={(e) => setSchedFreqDays(Number(e.target.value) || 7)}
+              className="w-14 px-2 py-1 text-xs font-mono-nums border border-slate-200 rounded-md text-center"
+            />
+            <span className="text-slate-500">days</span>
+          </div>
+          <button
+            type="button"
+            disabled={savingSchedule}
+            onClick={() => void handleSaveSchedule()}
+            className="px-3 py-1.5 font-medium border border-slate-300 text-slate-800 rounded-md hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
+          >
+            {savingSchedule ? 'Saving...' : 'Save Schedule'}
+          </button>
+          <button
+            type="button"
+            disabled={runningScheduled || overdueInvoices.length === 0}
+            onClick={() => void handleRunScheduled()}
+            className="px-3 py-1.5 font-medium bg-slate-900 text-white rounded-md hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap"
+          >
+            {runningScheduled ? 'Checking...' : 'Run Due Reminders Now'}
+          </button>
+        </div>
+      </div>
 
       {/* Overdue Queue Table */}
       <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">

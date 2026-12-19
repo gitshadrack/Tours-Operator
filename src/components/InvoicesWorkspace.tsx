@@ -23,6 +23,7 @@ import {
 import {
   Booking,
   computeEffectiveStatus,
+  computeInvoiceTotals,
   Contact,
   convertCurrencyAmount,
   CurrencyCode,
@@ -150,10 +151,24 @@ export const InvoicesWorkspace: React.FC<InvoicesWorkspaceProps> = ({
         fxRateToBase: 1,
         serviceRenderedSummary: '',
         lineItems: [{ ...EMPTY_LINE }],
+        taxEnabled: false,
+        taxRate: 16,
         paidAmount: 0,
       };
     }
     const cur = inv.currency || tenant.currency;
+    const inferredTaxAmount =
+      typeof inv.taxAmount === 'number'
+        ? inv.taxAmount
+        : Math.max(
+            0,
+            Number(
+              (
+                inv.totalDue -
+                inv.lineItems.reduce((sum, item) => sum + (Number(item.amount) || 0), 0)
+              ).toFixed(2)
+            )
+          );
     return {
       branchCode: inv.branchCode || activeBranchCode || 'ATS',
       invoiceType: inv.invoiceType || 'Advance',
@@ -170,6 +185,8 @@ export const InvoicesWorkspace: React.FC<InvoicesWorkspaceProps> = ({
       fxRateToBase: inv.fxRateToBase || getDefaultFxRate(cur, tenant.currency),
       serviceRenderedSummary: inv.serviceRenderedSummary,
       lineItems: inv.lineItems.length > 0 ? inv.lineItems : [{ ...EMPTY_LINE }],
+      taxEnabled: Boolean(inv.taxEnabled || inferredTaxAmount > 0.005),
+      taxRate: typeof inv.taxRate === 'number' && inv.taxRate > 0 ? inv.taxRate : 16,
       paidAmount: inv.paidAmount,
     };
   };
@@ -210,6 +227,8 @@ export const InvoicesWorkspace: React.FC<InvoicesWorkspaceProps> = ({
           amount: Math.max(1, prefillBooking.adults + prefillBooking.children) * 950,
         },
       ],
+      taxEnabled: false,
+      taxRate: 16,
       paidAmount: 0,
     });
     onClearPrefill?.();
@@ -251,6 +270,11 @@ export const InvoicesWorkspace: React.FC<InvoicesWorkspaceProps> = ({
               amount: l.amount,
             }))
           : [{ ...EMPTY_LINE }],
+      taxEnabled: prefillLpo.taxTotal > 0,
+      taxRate:
+        prefillLpo.subtotal > 0 && prefillLpo.taxTotal > 0
+          ? Number(((prefillLpo.taxTotal / prefillLpo.subtotal) * 100).toFixed(2))
+          : 16,
       paidAmount: 0,
     });
     onClearPrefillLpo?.();
@@ -335,15 +359,11 @@ export const InvoicesWorkspace: React.FC<InvoicesWorkspaceProps> = ({
     }));
   };
 
-  const computedTotal = useMemo(
-    () =>
-      Number(
-        form.lineItems
-          .reduce((sum, item) => sum + (Number(item.qty) || 0) * (Number(item.rate) || 0), 0)
-          .toFixed(2)
-      ),
-    [form.lineItems]
+  const computedTotals = useMemo(
+    () => computeInvoiceTotals(form.lineItems, form.taxEnabled, form.taxRate),
+    [form.lineItems, form.taxEnabled, form.taxRate]
   );
+  const computedTotal = computedTotals.totalDue;
 
   const livePreviewInvoice: Invoice = useMemo(() => {
     const cleanItems = form.lineItems.map((it) => ({
@@ -366,6 +386,7 @@ export const InvoicesWorkspace: React.FC<InvoicesWorkspaceProps> = ({
         address: tenant.poBoxAddress,
         phone: tenant.phone,
         email: tenant.email,
+        logoUrl: tenant.logoUrl || '',
       },
       invoiceNo: form.invoiceNo || 'INV-DRAFT',
       issueDate: form.issueDate,
@@ -376,6 +397,10 @@ export const InvoicesWorkspace: React.FC<InvoicesWorkspaceProps> = ({
       customerAddress: form.customerAddress,
       serviceRenderedSummary: form.serviceRenderedSummary,
       lineItems: cleanItems,
+      taxEnabled: form.taxEnabled,
+      taxRate: computedTotals.taxRate,
+      subtotal: computedTotals.subtotal,
+      taxAmount: computedTotals.taxAmount,
       totalDue: computedTotal,
       paidAmount: paid,
       currency: form.currency,
@@ -389,7 +414,7 @@ export const InvoicesWorkspace: React.FC<InvoicesWorkspaceProps> = ({
     };
     draft.status = computeEffectiveStatus(draft);
     return draft;
-  }, [form, computedTotal, selectedInvoice, tenant, userUid]);
+  }, [form, computedTotals, computedTotal, selectedInvoice, tenant, userUid]);
 
   const filteredInvoices = useMemo(() => {
     return invoices.filter((inv) => {
@@ -476,7 +501,11 @@ export const InvoicesWorkspace: React.FC<InvoicesWorkspaceProps> = ({
         amount: Number(((Number(it.qty) || 0) * (Number(it.rate) || 0)).toFixed(2)),
       }));
 
-    const totalDue = Number(cleanItems.reduce((s, x) => s + x.amount, 0).toFixed(2));
+    const { subtotal, taxRate, taxAmount, totalDue } = computeInvoiceTotals(
+      cleanItems,
+      form.taxEnabled,
+      form.taxRate
+    );
     const paidAmount = Math.min(totalDue, Math.max(0, Number(form.paidAmount) || 0));
     const effectiveStatus = computeEffectiveStatus({
       dueDate: form.dueDate,
@@ -487,7 +516,6 @@ export const InvoicesWorkspace: React.FC<InvoicesWorkspaceProps> = ({
 
     const nextVersion = selectedInvoice ? (selectedInvoice.version || 1) + 1 : 1;
     const docId = selectedInvoice ? selectedInvoice.id : generateSafeId(`inv_${invoiceNo}`);
-    const path = `tenants/${tenant.id}/invoices`;
     const payload = {
       tenantId: tenant.id,
       branchCode: form.branchCode.slice(0, 20),
@@ -500,6 +528,7 @@ export const InvoicesWorkspace: React.FC<InvoicesWorkspaceProps> = ({
         address: tenant.poBoxAddress.slice(0, 240),
         phone: tenant.phone.slice(0, 100),
         email: tenant.email.slice(0, 160),
+        logoUrl: tenant.logoUrl || '',
       },
       invoiceNo: invoiceNo.slice(0, FIELD_LIMITS.MAX_INVOICE_NO),
       issueDate: form.issueDate.slice(0, FIELD_LIMITS.MAX_DATE),
@@ -510,6 +539,10 @@ export const InvoicesWorkspace: React.FC<InvoicesWorkspaceProps> = ({
       customerAddress: form.customerAddress.trim().slice(0, FIELD_LIMITS.MAX_ADDRESS),
       serviceRenderedSummary: form.serviceRenderedSummary.trim().slice(0, FIELD_LIMITS.MAX_SUMMARY),
       lineItems: cleanItems,
+      taxEnabled: Boolean(form.taxEnabled && taxRate > 0),
+      taxRate,
+      subtotal,
+      taxAmount,
       totalDue,
       paidAmount,
       currency: form.currency,
@@ -665,7 +698,7 @@ export const InvoicesWorkspace: React.FC<InvoicesWorkspaceProps> = ({
   const handleDownloadPdf = async () => {
     setExporting(true);
     try {
-      await exportInvoiceToPdf(livePreviewInvoice, payments);
+      await exportInvoiceToPdf(livePreviewInvoice, payments, tenant.logoUrl);
     } finally {
       setExporting(false);
     }
@@ -1193,6 +1226,61 @@ export const InvoicesWorkspace: React.FC<InvoicesWorkspaceProps> = ({
             ))}
           </div>
 
+          {/* Optional VAT / Tax Controls */}
+          <div className="bg-stone-50 border border-slate-200 rounded-md p-3 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-800 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={form.taxEnabled}
+                  onChange={(e) => setForm((prev) => ({ ...prev, taxEnabled: e.target.checked }))}
+                  className="rounded border-slate-300 text-emerald-800"
+                />
+                Apply VAT / Tax
+              </label>
+              {form.taxEnabled && (
+                <div className="flex items-center gap-1.5 text-xs">
+                  {[16, 18, 8].map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => setForm((prev) => ({ ...prev, taxRate: preset }))}
+                      className={`px-2 py-0.5 rounded border font-mono-nums ${
+                        form.taxRate === preset
+                          ? 'bg-emerald-800 text-white border-emerald-800'
+                          : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                      }`}
+                    >
+                      {preset}%
+                    </button>
+                  ))}
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    step="0.5"
+                    value={form.taxRate}
+                    onChange={(e) =>
+                      setForm((prev) => ({
+                        ...prev,
+                        taxRate: Math.min(100, Math.max(0, Number(e.target.value) || 0)),
+                      }))
+                    }
+                    className="w-16 px-2 py-0.5 text-xs font-mono-nums border border-slate-200 rounded bg-white text-right"
+                    aria-label="Custom VAT rate percentage"
+                  />
+                  <span className="text-slate-500">%</span>
+                </div>
+              )}
+            </div>
+            {form.taxEnabled && (
+              <div className="flex items-center justify-between text-[11px] font-mono-nums text-slate-600 pt-1.5 border-t border-slate-200">
+                <span>Subtotal: {formatMoney(computedTotals.subtotal, form.currency)}</span>
+                <span>VAT ({computedTotals.taxRate}%): {formatMoney(computedTotals.taxAmount, form.currency)}</span>
+              </div>
+            )}
+          </div>
+
           <div className="grid grid-cols-2 gap-3 pt-2 border-t border-slate-200">
             <div>
               <div className="flex items-center justify-between mb-1">
@@ -1264,6 +1352,7 @@ export const InvoicesWorkspace: React.FC<InvoicesWorkspaceProps> = ({
             invoice={livePreviewInvoice}
             baseCurrency={tenant.currency}
             payments={payments}
+            fallbackLogoUrl={tenant.logoUrl}
           />
         </div>
       </div>

@@ -1,18 +1,27 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
   Building2,
   CheckCircle2,
   CreditCard,
+  History,
+  ImagePlus,
+  RefreshCw,
   Shield,
   Smartphone,
   Trash2,
   Users,
   XCircle,
 } from 'lucide-react';
-import { apiRenewSubscription, apiUpdateTenant, SubscriptionStateInfo } from '../api/client';
 import {
+  apiFetchAuditLogs,
+  apiRenewSubscription,
+  apiUpdateTenant,
+  SubscriptionStateInfo,
+} from '../api/client';
+import {
+  AuditLogEntry,
   BusinessUnit,
   CurrencyCode,
   deriveCompanyInitials,
@@ -22,13 +31,16 @@ import {
   formatMoney,
   getEffectiveDocumentNumbering,
   InitialsPlacement,
+  MAX_LOGO_DATA_URL_LENGTH,
   PackageModules,
   PlatformSettings,
   ROLE_LABELS,
+  sanitizeLogoUrl,
   SubscriptionPackage,
   SubscriptionTransaction,
   Tenant,
 } from '../types';
+import { getTenantLogoPath } from '../utils/pdfExport';
 
 interface SubscriptionAndAgencyViewProps {
   tenant: Tenant;
@@ -66,6 +78,7 @@ export const SubscriptionAndAgencyView: React.FC<SubscriptionAndAgencyViewProps>
   const [brandForm, setBrandForm] = useState({
     name: tenant.name,
     legalName: tenant.legalName,
+    logoUrl: tenant.logoUrl || '',
     poBoxAddress: tenant.poBoxAddress,
     voucherAddress: tenant.voucherAddress,
     phone: tenant.phone,
@@ -75,6 +88,12 @@ export const SubscriptionAndAgencyView: React.FC<SubscriptionAndAgencyViewProps>
     currency: tenant.currency as CurrencyCode,
     businessUnits: tenant.businessUnits,
   });
+  const logoInputRef = useRef<HTMLInputElement | null>(null);
+  const [logoError, setLogoError] = useState<string | null>(null);
+  const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
+  const [auditLoading, setAuditLoading] = useState(false);
+  const [auditActionFilter, setAuditActionFilter] = useState<string>('all');
+  const [auditSearch, setAuditSearch] = useState<string>('');
   const [numberingForm, setNumberingForm] = useState<DocumentNumberingPreferences>(() =>
     getEffectiveDocumentNumbering(tenant)
   );
@@ -87,6 +106,72 @@ export const SubscriptionAndAgencyView: React.FC<SubscriptionAndAgencyViewProps>
   });
   const [savingBrand, setSavingBrand] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  const loadAuditLogs = useCallback(async () => {
+    setAuditLoading(true);
+    try {
+      const res = await apiFetchAuditLogs({
+        action: auditActionFilter,
+        search: auditSearch,
+      });
+      setAuditLogs(res.logs || []);
+    } catch {
+      // Keep current list on transient fetch error
+    } finally {
+      setAuditLoading(false);
+    }
+  }, [auditActionFilter, auditSearch]);
+
+  useEffect(() => {
+    void loadAuditLogs();
+  }, [loadAuditLogs]);
+
+  const handleLogoFileSelected = (file: File | undefined) => {
+    setLogoError(null);
+    if (!file) return;
+    if (!/^image\/(png|jpeg|jpg|webp)$/i.test(file.type)) {
+      setLogoError('Please choose a PNG, JPEG, or WebP logo image.');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const rawDataUrl = typeof reader.result === 'string' ? reader.result : '';
+      if (!rawDataUrl) {
+        setLogoError('Could not read the selected image file.');
+        return;
+      }
+      const img = new Image();
+      img.onload = () => {
+        const maxSide = 256;
+        const scale = Math.min(1, maxSide / Math.max(img.width || 1, img.height || 1));
+        const targetW = Math.max(1, Math.round((img.width || 128) * scale));
+        const targetH = Math.max(1, Math.round((img.height || 128) * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = targetW;
+        canvas.height = targetH;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          setLogoError('Browser canvas is unavailable for resizing.');
+          return;
+        }
+        ctx.drawImage(img, 0, 0, targetW, targetH);
+        const preferredType = file.type === 'image/png' ? 'image/png' : 'image/jpeg';
+        let compressed = canvas.toDataURL(preferredType, 0.88);
+        if (compressed.length > MAX_LOGO_DATA_URL_LENGTH) {
+          compressed = canvas.toDataURL('image/jpeg', 0.72);
+        }
+        if (compressed.length > MAX_LOGO_DATA_URL_LENGTH) {
+          setLogoError('Logo image is too large even after resizing. Try a simpler image.');
+          return;
+        }
+        setBrandForm((prev) => ({ ...prev, logoUrl: compressed }));
+      };
+      img.onerror = () => setLogoError('The selected file is not a valid image.');
+      img.src = rawDataUrl;
+    };
+    reader.onerror = () => setLogoError('Unable to read image file.');
+    reader.readAsDataURL(file);
+  };
 
   // Renew / Upgrade Package Modal
   const [checkoutPkg, setCheckoutPkg] = useState<SubscriptionPackage | null>(null);
@@ -105,10 +190,18 @@ export const SubscriptionAndAgencyView: React.FC<SubscriptionAndAgencyViewProps>
     e.preventDefault();
     setSavingBrand(true);
     setFeedback(null);
+    setLogoError(null);
+    const cleanLogo = sanitizeLogoUrl(brandForm.logoUrl);
+    if (cleanLogo === null) {
+      setSavingBrand(false);
+      setLogoError('Enter a valid http/https image URL or upload a PNG, JPEG, or WebP file.');
+      return;
+    }
     try {
       await apiUpdateTenant({
         name: brandForm.name.trim().slice(0, 140),
         legalName: brandForm.legalName.trim().slice(0, 160),
+        logoUrl: cleanLogo,
         poBoxAddress: brandForm.poBoxAddress.trim().slice(0, 240),
         voucherAddress: brandForm.voucherAddress.trim().slice(0, 240),
         phone: brandForm.phone.trim().slice(0, 100),
@@ -120,9 +213,10 @@ export const SubscriptionAndAgencyView: React.FC<SubscriptionAndAgencyViewProps>
         documentNumbering: numberingForm,
       });
       await onRefresh();
+      await loadAuditLogs();
       setFeedback({
         type: 'ok',
-        text: 'Agency letterhead, document numbering preferences, and branch units saved.',
+        text: 'Agency logo, letterhead, document numbering preferences, and branch units saved.',
       });
     } catch (error) {
       setFeedback({
@@ -489,11 +583,69 @@ export const SubscriptionAndAgencyView: React.FC<SubscriptionAndAgencyViewProps>
         >
           <div className="pb-3 border-b border-slate-200">
             <h3 className="text-base font-semibold text-slate-900">
-              Tenant Branding, Tax PIN &amp; Business Units
+              Tenant Branding, Logo, Tax PIN &amp; Business Units
             </h3>
             <p className="text-xs text-slate-500 mt-0.5">
-              Printed on your invoices, hotel vouchers, and customer portal.
+              Printed on your invoices, hotel vouchers, LPOs, PDFs, sidebar, and customer portal.
             </p>
+          </div>
+
+          {/* Company Logo Upload / URL */}
+          <div className="flex flex-wrap items-center gap-4 p-3.5 bg-stone-50 border border-slate-200 rounded-lg">
+            <div className="w-16 h-16 rounded-md border border-slate-200 bg-white flex items-center justify-center overflow-hidden shrink-0">
+              <img
+                src={getTenantLogoPath(tenant.id, brandForm.logoUrl)}
+                alt={`${brandForm.name || tenant.name} logo preview`}
+                referrerPolicy="no-referrer"
+                className="w-full h-full object-contain p-1"
+              />
+            </div>
+            <div className="flex-1 min-w-[200px] space-y-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  ref={logoInputRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  className="hidden"
+                  onChange={(e) => {
+                    handleLogoFileSelected(e.target.files?.[0]);
+                    e.target.value = '';
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={() => logoInputRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-white border border-slate-300 text-slate-800 rounded-md hover:bg-slate-50 whitespace-nowrap"
+                >
+                  <ImagePlus className="w-3.5 h-3.5" />
+                  Upload Logo
+                </button>
+                {brandForm.logoUrl && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLogoError(null);
+                      setBrandForm((prev) => ({ ...prev, logoUrl: '' }));
+                    }}
+                    className="px-2.5 py-1.5 text-xs font-medium text-rose-700 hover:bg-rose-50 rounded-md whitespace-nowrap"
+                  >
+                    Remove Custom Logo
+                  </button>
+                )}
+                <span className="text-[11px] text-slate-500">PNG, JPEG, or WebP · auto-resized</span>
+              </div>
+              <input
+                type="text"
+                placeholder="Or paste https://... logo URL"
+                value={brandForm.logoUrl.startsWith('data:') ? '' : brandForm.logoUrl}
+                onChange={(e) => {
+                  setLogoError(null);
+                  setBrandForm((prev) => ({ ...prev, logoUrl: e.target.value }));
+                }}
+                className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-md bg-white"
+              />
+              {logoError && <p className="text-[11px] font-medium text-rose-700">{logoError}</p>}
+            </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -938,6 +1090,102 @@ export const SubscriptionAndAgencyView: React.FC<SubscriptionAndAgencyViewProps>
           >
             Open User Management -&gt; Users
           </button>
+        </div>
+      </div>
+
+      {/* Workspace Activity & Audit Log */}
+      <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
+        <div className="px-6 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <History className="w-4 h-4 text-emerald-800" />
+            <div>
+              <h3 className="text-sm font-semibold text-slate-900">Workspace Audit Log</h3>
+              <p className="text-[11px] text-slate-500">
+                Tracks creates, updates, deletes, payment receipts, overdue reminders, and settings changes.
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="search"
+              placeholder="Search user, ref, summary..."
+              value={auditSearch}
+              onChange={(e) => setAuditSearch(e.target.value)}
+              className="px-3 py-1.5 text-xs border border-slate-200 rounded-md bg-white w-48"
+            />
+            <select
+              value={auditActionFilter}
+              onChange={(e) => setAuditActionFilter(e.target.value)}
+              className="px-2.5 py-1.5 text-xs border border-slate-200 rounded-md bg-white"
+            >
+              <option value="all">All Actions</option>
+              <option value="create">Creates</option>
+              <option value="update">Updates</option>
+              <option value="delete">Deletes</option>
+              <option value="payment">Payments</option>
+              <option value="email">Reminders</option>
+              <option value="settings">Settings</option>
+              <option value="reset">Resets</option>
+            </select>
+            <button
+              type="button"
+              onClick={() => void loadAuditLogs()}
+              disabled={auditLoading}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border border-slate-200 rounded-md hover:bg-slate-50 disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${auditLoading ? 'animate-spin' : ''}`} />
+              Refresh
+            </button>
+          </div>
+        </div>
+        <div className="overflow-x-auto max-h-96 overflow-y-auto">
+          <table className="w-full text-xs border-collapse">
+            <thead className="sticky top-0 bg-slate-50 border-b border-slate-200 text-slate-500 font-medium">
+              <tr>
+                <th className="text-left py-2.5 px-4 whitespace-nowrap">Date &amp; Time</th>
+                <th className="text-left py-2.5 px-4">User</th>
+                <th className="text-left py-2.5 px-4">Action</th>
+                <th className="text-left py-2.5 px-4">Summary</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {auditLogs.length === 0 ? (
+                <tr>
+                  <td colSpan={4} className="py-8 text-center text-slate-500">
+                    {auditLoading ? 'Loading audit entries...' : 'No audit events recorded matching your filter.'}
+                  </td>
+                </tr>
+              ) : (
+                auditLogs.map((log) => (
+                  <tr key={log.id} className="hover:bg-slate-50">
+                    <td className="py-2 px-4 font-mono-nums text-slate-600 whitespace-nowrap">
+                      {log.createdAt.slice(0, 10)} {log.createdAt.slice(11, 16)}
+                    </td>
+                    <td className="py-2 px-4 whitespace-nowrap">
+                      <span className="font-medium text-slate-900">{log.actorName}</span>
+                      <span className="text-slate-400 ml-1">({log.actorRole})</span>
+                    </td>
+                    <td className="py-2 px-4 uppercase tracking-wide font-semibold text-[11px] whitespace-nowrap">
+                      <span
+                        className={
+                          log.action === 'delete' || log.action === 'reset'
+                            ? 'text-rose-700'
+                            : log.action === 'payment'
+                            ? 'text-emerald-800'
+                            : log.action === 'email'
+                            ? 'text-amber-700'
+                            : 'text-slate-700'
+                        }
+                      >
+                        {log.action}
+                      </span>
+                    </td>
+                    <td className="py-2 px-4 text-slate-700">{log.summary}</td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
         </div>
       </div>
 

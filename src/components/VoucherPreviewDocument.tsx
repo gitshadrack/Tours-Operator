@@ -28,7 +28,7 @@ export const VoucherPreviewDocument: React.FC<VoucherPreviewDocumentProps> = ({ 
         <div className="text-xl font-bold font-sans tracking-tight">{topTitle}</div>
         <div className="w-16 h-16 mx-auto my-1 bg-white rounded-sm flex items-center justify-center">
           <img
-            src={getTenantLogoPath(tenant.id)}
+            src={getTenantLogoPath(tenant.id, tenant.logoUrl)}
             alt={`${tenant.name} emblem`}
             referrerPolicy="no-referrer"
             className="w-16 h-16 object-contain"

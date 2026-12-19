@@ -866,7 +866,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                           )}
                           <button
                             type="button"
-                            onClick={() => void exportInvoiceToPdf(inv, payments)}
+                            onClick={() => void exportInvoiceToPdf(inv, payments, tenant.logoUrl)}
                             className="inline-flex items-center gap-1 text-xs font-medium text-slate-600 hover:text-slate-900"
                           >
                             <Download className="w-3.5 h-3.5" />
@@ -1027,7 +1027,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               {selectedPaymentInvoice && (
                 <button
                   type="button"
-                  onClick={() => void exportInvoiceToPdf(selectedPaymentInvoice, payments)}
+                  onClick={() => void exportInvoiceToPdf(selectedPaymentInvoice, payments, tenant.logoUrl)}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border border-slate-300 rounded-md text-slate-700 hover:bg-slate-50"
                 >
                   <Download className="w-3.5 h-3.5" />

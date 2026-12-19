@@ -78,7 +78,8 @@ export async function exportReportTableToPdf({
   filename,
 }: ReportPdfOptions): Promise<void> {
   const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
-  const logoData = await loadImageAsDataUrl(getTenantLogoPath(tenant.id));
+  const logoSrc = getTenantLogoPath(tenant.id, tenant.logoUrl);
+  const logoData = logoSrc.startsWith('data:image/') ? logoSrc : await loadImageAsDataUrl(logoSrc);
 
   const pageWidth = 297;
   const pageHeight = 210;
@@ -87,7 +88,12 @@ export async function exportReportTableToPdf({
   const usableWidth = right - left;
 
   if (logoData) {
-    doc.addImage(logoData, logoData.startsWith('data:image/png') ? 'PNG' : 'JPEG', left, 10, 16, 16);
+    const imgFmt = logoData.startsWith('data:image/png')
+      ? 'PNG'
+      : logoData.startsWith('data:image/webp')
+      ? 'WEBP'
+      : 'JPEG';
+    doc.addImage(logoData, imgFmt, left, 10, 16, 16);
   }
 
   doc.setFont('helvetica', 'bold');

@@ -175,10 +175,30 @@ export const SUBSCRIPTION_PLANS: Record<string, SubscriptionPlanSpec> = {
   },
 };
 
+export interface OverdueReminderSettings {
+  enabled: boolean;
+  frequencyDays: number;
+  lastAutoRunAt?: string;
+}
+
+export interface AuditLogEntry {
+  id: string;
+  tenantId: string;
+  actorUid: string;
+  actorName: string;
+  actorRole: UserRole;
+  action: 'create' | 'update' | 'delete' | 'payment' | 'email' | 'settings' | 'reset' | 'auth';
+  entityType: string;
+  entityId: string;
+  summary: string;
+  createdAt: string;
+}
+
 export interface Tenant {
   id: string;
   name: string;
   legalName: string;
+  logoUrl?: string;
   poBoxAddress: string;
   voucherAddress: string;
   phone: string;
@@ -198,6 +218,7 @@ export interface Tenant {
   monthlyDocLimit: number; // 0 = unlimited
   enabledModules: PackageModules;
   documentNumbering?: DocumentNumberingPreferences;
+  overdueReminderSettings?: OverdueReminderSettings;
   trialEndsAt: string;
   currentPeriodEnd: string;
   ownerUid: string;
@@ -340,6 +361,7 @@ export interface AgencySnapshot {
   address: string;
   phone: string;
   email: string;
+  logoUrl?: string;
 }
 
 export interface InvoiceLineItem {
@@ -369,6 +391,10 @@ export interface Invoice {
   customerAddress: string;
   serviceRenderedSummary: string;
   lineItems: InvoiceLineItem[];
+  taxEnabled?: boolean;
+  taxRate?: number;
+  subtotal?: number;
+  taxAmount?: number;
   totalDue: number;
   paidAmount: number;
   currency: CurrencyCode;
@@ -1107,3 +1133,57 @@ export function getInvoicePaymentInstallments(
     };
   });
 }
+
+export const MAX_LOGO_DATA_URL_LENGTH = 350_000;
+
+export function sanitizeLogoUrl(raw: unknown): string | null {
+  if (raw === undefined || raw === null) return '';
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  if (trimmed.length > MAX_LOGO_DATA_URL_LENGTH) return null;
+
+  // Strict base64 raster image data URL only (explicitly excludes svg+xml)
+  if (trimmed.startsWith('data:')) {
+    if (/^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)) {
+      return trimmed;
+    }
+    return null;
+  }
+
+  // Safe local path (single leading slash, no protocol-relative //)
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) {
+    if (/^\/[A-Za-z0-9._\-/]+$/.test(trimmed)) {
+      return trimmed;
+    }
+    return null;
+  }
+
+  // Strict http/https URL
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.toString();
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function computeInvoiceTotals(
+  lineItems: Array<{ qty: number; rate: number }>,
+  taxEnabled?: boolean,
+  taxRate?: number
+): { subtotal: number; taxRate: number; taxAmount: number; totalDue: number } {
+  const subtotal = Number(
+    lineItems
+      .reduce((sum, item) => sum + (Number(item.qty) || 0) * (Number(item.rate) || 0), 0)
+      .toFixed(2)
+  );
+  const safeRate = taxEnabled ? Math.min(100, Math.max(0, Number(taxRate) || 0)) : 0;
+  const taxAmount = safeRate > 0 ? Number(((subtotal * safeRate) / 100).toFixed(2)) : 0;
+  const totalDue = Number((subtotal + taxAmount).toFixed(2));
+  return { subtotal, taxRate: safeRate, taxAmount, totalDue };
+}
+
