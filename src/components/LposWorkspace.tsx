@@ -23,6 +23,7 @@ import {
   formatDocumentNumber,
   formatMoney,
   getDefaultFxRate,
+  Invoice,
   LocalPurchaseOrder,
   LpoCategory,
   LpoLineItem,
@@ -41,6 +42,7 @@ interface LposWorkspaceProps {
   lpos: LocalPurchaseOrder[];
   bookings: Booking[];
   contacts: Contact[];
+  invoices?: Invoice[];
   canDelete: boolean;
   prefillBooking?: Booking | null;
   onClearPrefill?: () => void;
@@ -77,6 +79,7 @@ export const LposWorkspace: React.FC<LposWorkspaceProps> = ({
   lpos,
   bookings,
   contacts,
+  invoices = [],
   canDelete,
   prefillBooking,
   onClearPrefill,
@@ -530,8 +533,30 @@ export const LposWorkspace: React.FC<LposWorkspaceProps> = ({
     }
   };
 
+  const getLpoLinkedSummary = (lpo: LocalPurchaseOrder): string[] => {
+    const parts: string[] = [];
+    const linkedInvCount = invoices.filter(
+      (inv) =>
+        inv.id === lpo.linkedInvoiceId ||
+        (lpo.lpoNo && inv.lpoNo && inv.lpoNo.trim().toLowerCase() === lpo.lpoNo.trim().toLowerCase())
+    ).length;
+    if (linkedInvCount > 0) parts.push(`${linkedInvCount} invoice${linkedInvCount === 1 ? '' : 's'}`);
+    else if (lpo.linkedInvoiceId) parts.push('1 invoice');
+    if (lpo.linkedVoucherId) parts.push('1 voucher');
+    if (lpo.linkedExpenseId) parts.push('1 trip expense');
+    return parts;
+  };
+
   const handleDeleteLpo = async () => {
     if (!selectedLpo || !canDelete) return;
+    const linked = getLpoLinkedSummary(selectedLpo);
+    if (linked.length > 0) {
+      setFeedback({
+        type: 'err',
+        text: `Cannot delete ${selectedLpo.lpoNo}: still linked to ${linked.join(', ')}.`,
+      });
+      return;
+    }
     setSaving(true);
     setFeedback(null);
     try {
@@ -798,16 +823,27 @@ export const LposWorkspace: React.FC<LposWorkspaceProps> = ({
                 <Download className="w-3.5 h-3.5" />
                 {exporting ? 'Exporting...' : 'PDF'}
               </button>
-              {selectedLpo && canDelete && (
-                <button
-                  type="button"
-                  onClick={() => void handleDeleteLpo()}
-                  className="p-1.5 text-rose-600 hover:bg-rose-50 rounded-md border border-rose-200"
-                  title="Delete LPO"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
-              )}
+              {selectedLpo && canDelete && (() => {
+                const linked = getLpoLinkedSummary(selectedLpo);
+                return (
+                  <button
+                    type="button"
+                    onClick={() => void handleDeleteLpo()}
+                    className={`p-1.5 rounded-md border ${
+                      linked.length > 0
+                        ? 'text-amber-700 hover:bg-amber-50 border-amber-200'
+                        : 'text-rose-600 hover:bg-rose-50 border-rose-200'
+                    }`}
+                    title={
+                      linked.length > 0
+                        ? `Delete blocked: linked to ${linked.join(', ')}`
+                        : 'Delete LPO'
+                    }
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                );
+              })()}
             </div>
           </div>
 

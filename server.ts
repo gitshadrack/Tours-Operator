@@ -2605,6 +2605,261 @@ function canWriteCollection(user: StoredErpUser, col: CollectionKey, method: 'PO
   }
 }
 
+function getPaymentInvoiceAllocationMap(payment: Record<string, unknown>): Map<string, number> {
+  const map = new Map<string, number>();
+  if (payment.status === 'failed') return map;
+  const allocs = Array.isArray(payment.allocations) ? payment.allocations : [];
+  if (allocs.length > 0) {
+    for (const raw of allocs) {
+      if (!raw || typeof raw !== 'object') continue;
+      const a = raw as Record<string, unknown>;
+      const invId = typeof a.invoiceId === 'string' ? a.invoiceId : '';
+      const amt = Math.max(0, Number(a.amount) || 0);
+      if (invId && amt > 0) {
+        map.set(invId, Number(((map.get(invId) || 0) + amt).toFixed(2)));
+      }
+    }
+    return map;
+  }
+  const singleInvId = typeof payment.invoiceId === 'string' ? payment.invoiceId : '';
+  const singleAmt = Math.max(0, Number(payment.amount) || 0);
+  if (singleInvId && singleAmt > 0) {
+    map.set(singleInvId, Number(singleAmt.toFixed(2)));
+  }
+  return map;
+}
+
+function getRecordedPaidForInvoice(
+  db: ErpDatabase,
+  tenantId: string,
+  invoiceId: string,
+  excludePaymentId?: string
+): number {
+  let sum = 0;
+  for (const p of Object.values(db.payments || {})) {
+    if (p.tenantId !== tenantId || p.status === 'failed') continue;
+    if (excludePaymentId && p.id === excludePaymentId) continue;
+    const allocMap = getPaymentInvoiceAllocationMap(p as unknown as Record<string, unknown>);
+    sum += allocMap.get(invoiceId) || 0;
+  }
+  return Number(sum.toFixed(2));
+}
+
+function recalculateInvoicesFromPaymentChange(
+  db: ErpDatabase,
+  tenantId: string,
+  prevPayment: Record<string, unknown> | null,
+  nextPayment: Record<string, unknown> | null,
+  nowIso: string
+): { error?: string; updatedInvoices: Invoice[] } {
+  const prevMap = prevPayment ? getPaymentInvoiceAllocationMap(prevPayment) : new Map<string, number>();
+  const nextMap = nextPayment ? getPaymentInvoiceAllocationMap(nextPayment) : new Map<string, number>();
+  const affectedIds = new Set<string>([...prevMap.keys(), ...nextMap.keys()]);
+
+  const updatedInvoices: Invoice[] = [];
+  const pendingUpdates: Array<{ inv: Invoice; nextPaid: number; nextStatus: Invoice['status'] }> = [];
+
+  for (const invId of affectedIds) {
+    const inv = db.invoices[invId];
+    if (!inv || inv.tenantId !== tenantId) continue;
+    const prevAlloc = prevMap.get(invId) || 0;
+    const nextAlloc = nextMap.get(invId) || 0;
+    const delta = Number((nextAlloc - prevAlloc).toFixed(2));
+    if (Math.abs(delta) < 0.0001) continue;
+
+    const currentPaid = Number(inv.paidAmount) || 0;
+    const totalDue = Math.max(0, Number(inv.totalDue) || 0);
+    const excludeId =
+      (nextPayment && typeof nextPayment.id === 'string' && nextPayment.id) ||
+      (prevPayment && typeof prevPayment.id === 'string' && prevPayment.id) ||
+      undefined;
+    const otherRecorded = getRecordedPaidForInvoice(db, tenantId, invId, excludeId);
+
+    if (delta > 0 && currentPaid + delta > totalDue + 0.005) {
+      return {
+        error: `Updated payment exceeds remaining balance for invoice ${inv.invoiceNo} (max ${Math.max(
+          0,
+          Number((totalDue - currentPaid + prevAlloc).toFixed(2))
+        )} ${inv.currency}).`,
+        updatedInvoices: [],
+      };
+    }
+
+    let nextPaid = Number((currentPaid + delta).toFixed(2));
+    if (nextPaid < otherRecorded) {
+      nextPaid = otherRecorded;
+    }
+    if (otherRecorded === 0 && nextAlloc === 0 && Math.abs(currentPaid - prevAlloc) < 0.01) {
+      nextPaid = 0;
+    }
+    nextPaid = Math.max(0, Math.min(totalDue, Number(nextPaid.toFixed(2))));
+
+    const nextStatus = computeEffectiveStatus({
+      dueDate: inv.dueDate,
+      totalDue,
+      paidAmount: nextPaid,
+      status: inv.status === 'cancelled' ? 'cancelled' : 'pending',
+    });
+
+    pendingUpdates.push({ inv, nextPaid, nextStatus });
+  }
+
+  for (const u of pendingUpdates) {
+    u.inv.paidAmount = u.nextPaid;
+    u.inv.status = u.nextStatus;
+    u.inv.updatedAt = nowIso;
+    updatedInvoices.push(u.inv);
+  }
+
+  return { updatedInvoices };
+}
+
+interface LinkedDependencySummary {
+  collection: string;
+  label: string;
+  count: number;
+  refs: string[];
+}
+
+function findLinkedRecordDependencies(
+  db: ErpDatabase,
+  tenantId: string,
+  col: CollectionKey,
+  doc: Record<string, unknown>
+): LinkedDependencySummary[] {
+  const id = String(doc.id || '');
+  const deps: LinkedDependencySummary[] = [];
+
+  const pushDep = (collection: string, label: string, items: Array<Record<string, unknown>>, refField: string) => {
+    if (items.length === 0) return;
+    const refs = items
+      .slice(0, 5)
+      .map((it) => String(it[refField] || it.id || ''))
+      .filter(Boolean);
+    deps.push({ collection, label, count: items.length, refs });
+  };
+
+  if (col === 'bookings') {
+    pushDep(
+      'invoices',
+      'invoice(s)',
+      Object.values(db.invoices || {}).filter((i) => i.tenantId === tenantId && i.bookingId === id) as unknown as Array<Record<string, unknown>>,
+      'invoiceNo'
+    );
+    pushDep(
+      'vouchers',
+      'hotel voucher(s)',
+      Object.values(db.vouchers || {}).filter((v) => v.tenantId === tenantId && v.bookingId === id) as unknown as Array<Record<string, unknown>>,
+      'voucherNo'
+    );
+    pushDep(
+      'lpos',
+      'LPO(s)',
+      Object.values(db.lpos || {}).filter((l) => l.tenantId === tenantId && l.bookingId === id) as unknown as Array<Record<string, unknown>>,
+      'lpoNo'
+    );
+    pushDep(
+      'tripExpenses',
+      'trip expense(s)',
+      Object.values(db.tripExpenses || {}).filter((e) => e.tenantId === tenantId && e.bookingId === id) as unknown as Array<Record<string, unknown>>,
+      'description'
+    );
+    pushDep(
+      'bookingRequests',
+      'client request(s)',
+      Object.values(db.bookingRequests || {}).filter((r) => r.tenantId === tenantId && r.bookingId === id) as unknown as Array<Record<string, unknown>>,
+      'requestType'
+    );
+  } else if (col === 'contacts') {
+    pushDep(
+      'bookings',
+      'booking(s)',
+      Object.values(db.bookings || {}).filter((b) => b.tenantId === tenantId && b.clientId === id) as unknown as Array<Record<string, unknown>>,
+      'bookingRef'
+    );
+    pushDep(
+      'invoices',
+      'invoice(s)',
+      Object.values(db.invoices || {}).filter((i) => i.tenantId === tenantId && i.clientId === id) as unknown as Array<Record<string, unknown>>,
+      'invoiceNo'
+    );
+    pushDep(
+      'vouchers',
+      'hotel voucher(s)',
+      Object.values(db.vouchers || {}).filter((v) => v.tenantId === tenantId && v.supplierId === id) as unknown as Array<Record<string, unknown>>,
+      'voucherNo'
+    );
+    pushDep(
+      'lpos',
+      'LPO(s)',
+      Object.values(db.lpos || {}).filter((l) => l.tenantId === tenantId && l.contactId === id) as unknown as Array<Record<string, unknown>>,
+      'lpoNo'
+    );
+    pushDep(
+      'tripExpenses',
+      'trip expense(s)',
+      Object.values(db.tripExpenses || {}).filter((e) => e.tenantId === tenantId && e.supplierId === id) as unknown as Array<Record<string, unknown>>,
+      'description'
+    );
+    pushDep(
+      'adjustments',
+      'ledger adjustment(s)',
+      Object.values(db.adjustments || {}).filter((a) => a.tenantId === tenantId && a.contactId === id) as unknown as Array<Record<string, unknown>>,
+      'reference'
+    );
+  } else if (col === 'lpos') {
+    const lpoNo = typeof doc.lpoNo === 'string' ? doc.lpoNo.trim() : '';
+    const linkedInvoiceId = typeof doc.linkedInvoiceId === 'string' ? doc.linkedInvoiceId : '';
+    const linkedVoucherId = typeof doc.linkedVoucherId === 'string' ? doc.linkedVoucherId : '';
+    const linkedExpenseId = typeof doc.linkedExpenseId === 'string' ? doc.linkedExpenseId : '';
+
+    pushDep(
+      'invoices',
+      'invoice(s)',
+      Object.values(db.invoices || {}).filter(
+        (i) => i.tenantId === tenantId && ((linkedInvoiceId && i.id === linkedInvoiceId) || (lpoNo && i.lpoNo === lpoNo))
+      ) as unknown as Array<Record<string, unknown>>,
+      'invoiceNo'
+    );
+    pushDep(
+      'vouchers',
+      'hotel voucher(s)',
+      Object.values(db.vouchers || {}).filter(
+        (v) => v.tenantId === tenantId && linkedVoucherId && v.id === linkedVoucherId
+      ) as unknown as Array<Record<string, unknown>>,
+      'voucherNo'
+    );
+    pushDep(
+      'tripExpenses',
+      'trip expense(s)',
+      Object.values(db.tripExpenses || {}).filter(
+        (e) => e.tenantId === tenantId && linkedExpenseId && e.id === linkedExpenseId
+      ) as unknown as Array<Record<string, unknown>>,
+      'description'
+    );
+  } else if (col === 'invoices') {
+    pushDep(
+      'payments',
+      'payment receipt(s)',
+      Object.values(db.payments || {}).filter((p) => {
+        if (p.tenantId !== tenantId) return false;
+        const allocMap = getPaymentInvoiceAllocationMap(p as unknown as Record<string, unknown>);
+        return allocMap.has(id) || p.invoiceId === id;
+      }) as unknown as Array<Record<string, unknown>>,
+      'receiptNo'
+    );
+  } else if (col === 'vouchers') {
+    pushDep(
+      'tripExpenses',
+      'trip expense(s)',
+      Object.values(db.tripExpenses || {}).filter((e) => e.tenantId === tenantId && e.voucherId === id) as unknown as Array<Record<string, unknown>>,
+      'description'
+    );
+  }
+
+  return deps;
+}
+
 app.post('/api/erp/:collection', requireAuth, (req: AuthedRequest, res: Response) => {
   const actor = req.authUser!;
   if (actor.role === 'superadmin') {
@@ -2697,12 +2952,22 @@ app.post('/api/erp/:collection', requireAuth, (req: AuthedRequest, res: Response
     updatedAt: nowIso,
   };
 
+  let updatedInvoices: Invoice[] | undefined;
+  if (col === 'payments') {
+    const recalc = recalculateInvoicesFromPaymentChange(db, actor.tenantId, null, record, nowIso);
+    if (recalc.error) {
+      res.status(400).json({ error: recalc.error });
+      return;
+    }
+    updatedInvoices = recalc.updatedInvoices;
+  }
+
   table[docId] = record;
   const createLabel =
     String(record.invoiceNo || record.voucherNo || record.lpoNo || record.bookingRef || record.name || docId).slice(0, 60);
   recordAuditLog(db, actor, 'create', col, docId, `Created ${col.slice(0, -1)} ${createLabel}.`);
   saveDb(db);
-  res.status(201).json({ item: record });
+  res.status(201).json(updatedInvoices ? { item: record, invoices: updatedInvoices } : { item: record });
 });
 
 app.patch('/api/erp/:collection/:id', requireAuth, (req: AuthedRequest, res: Response) => {
@@ -2736,33 +3001,121 @@ app.patch('/api/erp/:collection/:id', requireAuth, (req: AuthedRequest, res: Res
     return;
   }
 
+  const nowIso = new Date().toISOString();
   const updates = { ...(req.body ?? {}) } as Record<string, unknown>;
   delete updates.id;
   delete updates.tenantId;
   delete updates.createdBy;
   delete updates.createdAt;
 
+  // Guard against manual paidAmount overwrites on invoices backed by recorded payment receipts
+  if (col === 'invoices') {
+    const nextTotalDue =
+      'totalDue' in updates ? Math.max(0, Number(updates.totalDue) || 0) : Math.max(0, Number(existing.totalDue) || 0);
+    const prevPaid = Math.max(0, Number(existing.paidAmount) || 0);
+    const recordedTotal = getRecordedPaidForInvoice(db, actor.tenantId, req.params.id);
+
+    if ('paidAmount' in updates) {
+      const requestedPaid = Number(updates.paidAmount);
+      if (!Number.isFinite(requestedPaid) || requestedPaid < 0) {
+        res.status(400).json({ error: 'Amount Paid must be a non-negative number.' });
+        return;
+      }
+      if (recordedTotal > 0 && Math.abs(requestedPaid - prevPaid) > 0.005) {
+        res.status(409).json({
+          error: `Amount Paid is locked to recorded payment receipts (${recordedTotal}). Edit or delete the payment receipt(s) instead so the invoice balance stays accurate.`,
+          code: 'PAYMENT_LEDGER_LOCKED',
+          recordedTotal,
+        });
+        return;
+      }
+      updates.paidAmount = Math.min(nextTotalDue, Math.max(0, Number(requestedPaid.toFixed(2))));
+    } else if (prevPaid > nextTotalDue) {
+      if (recordedTotal > nextTotalDue + 0.005) {
+        res.status(409).json({
+          error: `Total Due (${nextTotalDue}) cannot be less than recorded payment receipts (${recordedTotal}). Delete or adjust payment receipts first.`,
+          code: 'TOTAL_BELOW_PAYMENTS',
+          recordedTotal,
+        });
+        return;
+      }
+      updates.paidAmount = nextTotalDue;
+    }
+
+    const effectivePaid =
+      'paidAmount' in updates ? Number(updates.paidAmount) || 0 : prevPaid;
+    const effectiveDueDate =
+      typeof updates.dueDate === 'string' ? updates.dueDate : String(existing.dueDate || '');
+    const requestedStatus =
+      typeof updates.status === 'string' ? updates.status : String(existing.status || 'pending');
+    updates.status = computeEffectiveStatus({
+      dueDate: effectiveDueDate,
+      totalDue: nextTotalDue,
+      paidAmount: effectivePaid,
+      status: requestedStatus === 'cancelled' ? 'cancelled' : 'pending',
+    });
+  }
+
   const updated: Record<string, unknown> = {
     ...existing,
     ...updates,
-    updatedAt: new Date().toISOString(),
+    updatedAt: nowIso,
   };
+
+  let updatedInvoices: Invoice[] | undefined;
+  if (col === 'payments') {
+    if ('amount' in updates) {
+      const amt = Number(updates.amount);
+      if (!Number.isFinite(amt) || amt < 0) {
+        res.status(400).json({ error: 'Payment amount must be a valid non-negative number.' });
+        return;
+      }
+      updated.amount = Number(amt.toFixed(2));
+      // Keep single-invoice allocation array synced when editing amount directly
+      if (
+        !('allocations' in updates) &&
+        Array.isArray(existing.allocations) &&
+        existing.allocations.length === 1 &&
+        existing.allocations[0] &&
+        typeof existing.allocations[0] === 'object'
+      ) {
+        updated.allocations = [
+          { ...(existing.allocations[0] as Record<string, unknown>), amount: updated.amount },
+        ];
+      }
+    }
+    if ('status' in updates && !['completed', 'pending', 'failed'].includes(String(updates.status))) {
+      res.status(400).json({ error: 'Invalid payment status.' });
+      return;
+    }
+
+    const recalc = recalculateInvoicesFromPaymentChange(db, actor.tenantId, existing, updated, nowIso);
+    if (recalc.error) {
+      res.status(400).json({ error: recalc.error });
+      return;
+    }
+    updatedInvoices = recalc.updatedInvoices;
+  }
 
   table[req.params.id] = updated;
   const updateLabel =
     String(updated.invoiceNo || updated.voucherNo || updated.lpoNo || updated.bookingRef || updated.receiptNo || updated.name || req.params.id).slice(0, 60);
+  const affectedSummary =
+    updatedInvoices && updatedInvoices.length > 0
+      ? ` (recalculated ${updatedInvoices.map((i) => `${i.invoiceNo}: ${i.paidAmount}/${i.totalDue} ${i.status}`).join(', ')})`
+      : '';
   recordAuditLog(
     db,
     actor,
     'update',
     col,
     req.params.id,
-    col === 'payments' && 'reconciled' in updates
+    col === 'payments' && 'reconciled' in updates && Object.keys(updates).length === 1
       ? `${updates.reconciled ? 'Reconciled' : 'Unreconciled'} payment ${updateLabel}.`
-      : `Updated ${col.slice(0, -1)} ${updateLabel}.`
+      : `Updated ${col.slice(0, -1)} ${updateLabel}${affectedSummary}.`
   );
   saveDb(db);
-  res.json({ item: updated });
+  res.json(updatedInvoices ? { item: updated, invoices: updatedInvoices } : { item: updated });
 });
 
 app.delete('/api/erp/:collection/:id', requireAuth, (req: AuthedRequest, res: Response) => {
@@ -2797,11 +3150,43 @@ app.delete('/api/erp/:collection/:id', requireAuth, (req: AuthedRequest, res: Re
   }
 
   const deleteLabel =
-    String(existing.invoiceNo || existing.voucherNo || existing.lpoNo || existing.bookingRef || existing.name || req.params.id).slice(0, 60);
+    String(existing.invoiceNo || existing.voucherNo || existing.lpoNo || existing.bookingRef || existing.receiptNo || existing.name || req.params.id).slice(0, 60);
+
+  // Protect against orphaned child records
+  const linkedDeps = findLinkedRecordDependencies(db, actor.tenantId, col, existing);
+  if (linkedDeps.length > 0) {
+    const summaryParts = linkedDeps.map((d) => `${d.count} ${d.label}`);
+    res.status(409).json({
+      error: `Cannot delete ${col.slice(0, -1)} ${deleteLabel} because it is still linked to ${summaryParts.join(', ')}. Delete or unlink those records first.`,
+      code: 'HAS_LINKED_RECORDS',
+      linkedRecords: linkedDeps,
+    });
+    return;
+  }
+
+  let updatedInvoices: Invoice[] | undefined;
+  const nowIso = new Date().toISOString();
+  if (col === 'payments') {
+    const recalc = recalculateInvoicesFromPaymentChange(db, actor.tenantId, existing, null, nowIso);
+    if (recalc.error) {
+      res.status(400).json({ error: recalc.error });
+      return;
+    }
+    updatedInvoices = recalc.updatedInvoices;
+  }
+
   delete table[req.params.id];
-  recordAuditLog(db, actor, 'delete', col, req.params.id, `Deleted ${col.slice(0, -1)} ${deleteLabel}.`);
+  const affectedSummary =
+    updatedInvoices && updatedInvoices.length > 0
+      ? ` (recalculated ${updatedInvoices.map((i) => `${i.invoiceNo}: ${i.paidAmount}/${i.totalDue} ${i.status}`).join(', ')})`
+      : '';
+  recordAuditLog(db, actor, 'delete', col, req.params.id, `Deleted ${col.slice(0, -1)} ${deleteLabel}${affectedSummary}.`);
   saveDb(db);
-  res.json({ deleted: true, id: req.params.id });
+  res.json(
+    updatedInvoices
+      ? { deleted: true, id: req.params.id, invoices: updatedInvoices }
+      : { deleted: true, id: req.params.id }
+  );
 });
 
 // ---------------------------------------------------------------------------

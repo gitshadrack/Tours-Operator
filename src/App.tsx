@@ -1225,6 +1225,8 @@ function AppShell() {
               tenant={activeTenant}
               userUid={currentUser.id}
               contacts={contacts}
+              bookings={bookings}
+              lpos={lpos}
               invoices={invoices}
               payments={payments}
               vouchers={vouchers}
@@ -1253,6 +1255,7 @@ function AppShell() {
               vouchers={vouchers}
               invoices={invoices}
               payments={payments}
+              lpos={lpos}
               tripExpenses={tripExpenses}
               adjustments={adjustments}
               canDelete={canDelete}
@@ -1284,6 +1287,7 @@ function AppShell() {
               lpos={lpos}
               bookings={bookings}
               contacts={contacts}
+              invoices={invoices}
               canDelete={canDelete}
               prefillBooking={prefillLpoBooking}
               onClearPrefill={() => setPrefillLpoBooking(null)}
@@ -1340,6 +1344,7 @@ function AppShell() {
               focusInvoiceId={focusInvoiceId}
               onClearFocus={() => setFocusInvoiceId(null)}
               monthlyDocsUsed={monthlyDocsUsed}
+              canDelete={canDelete}
               onOpenPortalPreview={(inv) => {
                 setPortalInvoiceId(inv.id);
                 setActiveSection('portal');

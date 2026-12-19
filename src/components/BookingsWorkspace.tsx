@@ -31,6 +31,7 @@ import {
   getDefaultFxRate,
   Invoice,
   LedgerAdjustment,
+  LocalPurchaseOrder,
   Payment,
   Tenant,
   TripExpense,
@@ -48,6 +49,7 @@ interface BookingsWorkspaceProps {
   vouchers: Voucher[];
   invoices?: Invoice[];
   payments?: Payment[];
+  lpos?: LocalPurchaseOrder[];
   tripExpenses?: TripExpense[];
   adjustments?: LedgerAdjustment[];
   canDelete: boolean;
@@ -77,6 +79,7 @@ export const BookingsWorkspace: React.FC<BookingsWorkspaceProps> = ({
   vouchers,
   invoices = [],
   payments = [],
+  lpos = [],
   tripExpenses = [],
   adjustments = [],
   canDelete,
@@ -97,6 +100,7 @@ export const BookingsWorkspace: React.FC<BookingsWorkspaceProps> = ({
   const [marginBooking, setMarginBooking] = useState<Booking | null>(null);
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [feedbackIsError, setFeedbackIsError] = useState(false);
   const [requestNotesMap, setRequestNotesMap] = useState<Record<string, string>>({});
   const [resolvingReqId, setResolvingReqId] = useState<string | null>(null);
 
@@ -388,20 +392,45 @@ export const BookingsWorkspace: React.FC<BookingsWorkspaceProps> = ({
       }
       await onRefresh();
       setShowForm(false);
+      setFeedbackIsError(false);
       setFeedback(`Booking ${payload.bookingRef} saved.`);
     } catch (error) {
+      setFeedbackIsError(true);
       setFeedback(error instanceof Error ? error.message : 'Unable to save booking.');
     } finally {
       setSaving(false);
     }
   };
 
+  const getBookingLinkedSummary = (b: Booking): string[] => {
+    const parts: string[] = [];
+    const invCount = invoices.filter((i) => i.bookingId === b.id).length;
+    if (invCount) parts.push(`${invCount} invoice${invCount === 1 ? '' : 's'}`);
+    const vchCount = vouchers.filter((v) => v.bookingId === b.id).length;
+    if (vchCount) parts.push(`${vchCount} voucher${vchCount === 1 ? '' : 's'}`);
+    const lpoCount = lpos.filter((l) => l.bookingId === b.id).length;
+    if (lpoCount) parts.push(`${lpoCount} LPO${lpoCount === 1 ? '' : 's'}`);
+    const expCount = tripExpenses.filter((ex) => ex.bookingId === b.id).length;
+    if (expCount) parts.push(`${expCount} expense${expCount === 1 ? '' : 's'}`);
+    const reqCount = bookingRequests.filter((r) => r.bookingId === b.id).length;
+    if (reqCount) parts.push(`${reqCount} client request${reqCount === 1 ? '' : 's'}`);
+    return parts;
+  };
+
   const handleDelete = async (b: Booking) => {
+    const linked = getBookingLinkedSummary(b);
+    if (linked.length > 0) {
+      setFeedbackIsError(true);
+      setFeedback(`Cannot delete booking ${b.bookingRef}: still linked to ${linked.join(', ')}.`);
+      return;
+    }
     try {
       await apiDeleteDoc('bookings', b.id);
       await onRefresh();
+      setFeedbackIsError(false);
       setFeedback(`Deleted booking ${b.bookingRef}.`);
     } catch (error) {
+      setFeedbackIsError(true);
       setFeedback(error instanceof Error ? error.message : 'Unable to delete booking.');
     }
   };
@@ -773,7 +802,13 @@ export const BookingsWorkspace: React.FC<BookingsWorkspaceProps> = ({
         </div>
 
         {feedback && (
-          <div className="px-5 py-2.5 bg-emerald-50 border-b border-emerald-200 text-xs font-medium text-emerald-900">
+          <div
+            className={`px-5 py-2.5 border-b text-xs font-medium ${
+              feedbackIsError
+                ? 'bg-rose-50 border-rose-200 text-rose-900'
+                : 'bg-emerald-50 border-emerald-200 text-emerald-900'
+            }`}
+          >
             {feedback}
           </div>
         )}
@@ -911,15 +946,27 @@ export const BookingsWorkspace: React.FC<BookingsWorkspaceProps> = ({
                               <Receipt className="w-3 h-3" />
                               Invoice
                             </button>
-                            {canDelete && (
-                              <button
-                                type="button"
-                                onClick={() => void handleDelete(b)}
-                                className="p-1.5 text-slate-400 hover:text-rose-700 rounded hover:bg-rose-50"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            )}
+                            {canDelete && (() => {
+                              const linked = getBookingLinkedSummary(b);
+                              return (
+                                <button
+                                  type="button"
+                                  onClick={() => void handleDelete(b)}
+                                  title={
+                                    linked.length > 0
+                                      ? `Delete blocked: linked to ${linked.join(', ')}`
+                                      : 'Delete Booking'
+                                  }
+                                  className={`p-1.5 rounded ${
+                                    linked.length > 0
+                                      ? 'text-slate-300 hover:text-amber-700 hover:bg-amber-50'
+                                      : 'text-slate-400 hover:text-rose-700 hover:bg-rose-50'
+                                  }`}
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              );
+                            })()}
                           </div>
                         </td>
                       </tr>

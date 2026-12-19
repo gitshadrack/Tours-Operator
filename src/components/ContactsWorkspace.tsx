@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Building2, FileSpreadsheet, Plus, Search, Trash2, Users } from 'lucide-react';
 import { apiCreateDoc, apiDeleteDoc, apiUpdateDoc } from '../api/client';
 import {
+  Booking,
   Contact,
   ContactType,
   convertCurrencyAmount,
@@ -10,6 +11,7 @@ import {
   generateSafeId,
   Invoice,
   LedgerAdjustment,
+  LocalPurchaseOrder,
   MealPlan,
   Payment,
   SupplierBillingMode,
@@ -23,6 +25,8 @@ interface ContactsWorkspaceProps {
   tenant: Tenant;
   userUid: string;
   contacts: Contact[];
+  bookings?: Booking[];
+  lpos?: LocalPurchaseOrder[];
   invoices: Invoice[];
   payments: Payment[];
   vouchers?: Voucher[];
@@ -47,6 +51,8 @@ export const ContactsWorkspace: React.FC<ContactsWorkspaceProps> = ({
   tenant,
   userUid,
   contacts,
+  bookings = [],
+  lpos = [],
   invoices,
   payments,
   vouchers = [],
@@ -62,6 +68,7 @@ export const ContactsWorkspace: React.FC<ContactsWorkspaceProps> = ({
   const [showForm, setShowForm] = useState(false);
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [feedbackIsError, setFeedbackIsError] = useState(false);
 
   const [form, setForm] = useState({
     type: 'client' as ContactType,
@@ -256,20 +263,47 @@ export const ContactsWorkspace: React.FC<ContactsWorkspaceProps> = ({
       }
       await onRefresh();
       setShowForm(false);
+      setFeedbackIsError(false);
       setFeedback(`${form.name} saved.`);
     } catch (error) {
+      setFeedbackIsError(true);
       setFeedback(error instanceof Error ? error.message : 'Unable to save contact.');
     } finally {
       setSaving(false);
     }
   };
 
+  const getContactLinkedSummary = (c: Contact): string[] => {
+    const parts: string[] = [];
+    const bkCount = bookings.filter((b) => b.clientId === c.id).length;
+    if (bkCount) parts.push(`${bkCount} booking${bkCount === 1 ? '' : 's'}`);
+    const invCount = invoices.filter((i) => i.clientId === c.id).length;
+    if (invCount) parts.push(`${invCount} invoice${invCount === 1 ? '' : 's'}`);
+    const vchCount = vouchers.filter((v) => v.supplierId === c.id).length;
+    if (vchCount) parts.push(`${vchCount} voucher${vchCount === 1 ? '' : 's'}`);
+    const lpoCount = lpos.filter((l) => l.contactId === c.id).length;
+    if (lpoCount) parts.push(`${lpoCount} LPO${lpoCount === 1 ? '' : 's'}`);
+    const expCount = tripExpenses.filter((ex) => ex.supplierId === c.id).length;
+    if (expCount) parts.push(`${expCount} expense${expCount === 1 ? '' : 's'}`);
+    const adjCount = adjustments.filter((a) => a.contactId === c.id).length;
+    if (adjCount) parts.push(`${adjCount} ledger adjustment${adjCount === 1 ? '' : 's'}`);
+    return parts;
+  };
+
   const handleDelete = async (c: Contact) => {
+    const linked = getContactLinkedSummary(c);
+    if (linked.length > 0) {
+      setFeedbackIsError(true);
+      setFeedback(`Cannot delete ${c.name}: still linked to ${linked.join(', ')}.`);
+      return;
+    }
     try {
       await apiDeleteDoc('contacts', c.id);
       await onRefresh();
+      setFeedbackIsError(false);
       setFeedback(`Removed ${c.name}.`);
     } catch (error) {
+      setFeedbackIsError(true);
       setFeedback(error instanceof Error ? error.message : 'Unable to delete contact.');
     }
   };
@@ -326,7 +360,13 @@ export const ContactsWorkspace: React.FC<ContactsWorkspaceProps> = ({
         </div>
 
         {feedback && (
-          <div className="px-5 py-2.5 bg-emerald-50 border-b border-emerald-200 text-xs font-medium text-emerald-900">
+          <div
+            className={`px-5 py-2.5 border-b text-xs font-medium ${
+              feedbackIsError
+                ? 'bg-rose-50 border-rose-200 text-rose-900'
+                : 'bg-emerald-50 border-emerald-200 text-emerald-900'
+            }`}
+          >
             {feedback}
           </div>
         )}
@@ -411,15 +451,27 @@ export const ContactsWorkspace: React.FC<ContactsWorkspaceProps> = ({
                               Statement
                             </button>
                           )}
-                          {canDelete && (
-                            <button
-                              type="button"
-                              onClick={() => void handleDelete(c)}
-                              className="p-1.5 text-slate-400 hover:text-rose-700 rounded hover:bg-rose-50"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          )}
+                          {canDelete && (() => {
+                            const linked = getContactLinkedSummary(c);
+                            return (
+                              <button
+                                type="button"
+                                onClick={() => void handleDelete(c)}
+                                title={
+                                  linked.length > 0
+                                    ? `Delete blocked: linked to ${linked.join(', ')}`
+                                    : 'Delete Contact'
+                                }
+                                className={`p-1.5 rounded ${
+                                  linked.length > 0
+                                    ? 'text-slate-300 hover:text-amber-700 hover:bg-amber-50'
+                                    : 'text-slate-400 hover:text-rose-700 hover:bg-rose-50'
+                                }`}
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            );
+                          })()}
                         </div>
                       </td>
                     </tr>

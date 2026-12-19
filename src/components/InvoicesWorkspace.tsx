@@ -62,6 +62,7 @@ interface InvoicesWorkspaceProps {
   focusInvoiceId?: string | null;
   onClearFocus?: () => void;
   monthlyDocsUsed: number;
+  canDelete?: boolean;
   onOpenPortalPreview: (invoice: Invoice) => void;
   onSendReminder: (invoice: Invoice) => Promise<void>;
   onNavigatePlans: () => void;
@@ -90,6 +91,7 @@ export const InvoicesWorkspace: React.FC<InvoicesWorkspaceProps> = ({
   focusInvoiceId,
   onClearFocus,
   monthlyDocsUsed,
+  canDelete = false,
   onOpenPortalPreview,
   onSendReminder,
   onNavigatePlans,
@@ -103,6 +105,8 @@ export const InvoicesWorkspace: React.FC<InvoicesWorkspaceProps> = ({
   const [exporting, setExporting] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [confirmDeletePaymentId, setConfirmDeletePaymentId] = useState<string | null>(null);
+  const [deletingPaymentId, setDeletingPaymentId] = useState<string | null>(null);
 
   // Payment Allocation Modal state
   const [payModalAnchor, setPayModalAnchor] = useState<Invoice | null>(null);
@@ -506,12 +510,21 @@ export const InvoicesWorkspace: React.FC<InvoicesWorkspaceProps> = ({
       form.taxEnabled,
       form.taxRate
     );
-    const paidAmount = Math.min(totalDue, Math.max(0, Number(form.paidAmount) || 0));
+    const ledgerLockedPaid = selectedInvoice
+      ? getInvoicePaymentInstallments(selectedInvoice, payments).reduce(
+          (sum, row) => sum + (Number(row.allocatedAmount) || 0),
+          0
+        )
+      : 0;
+    const paidAmount =
+      ledgerLockedPaid > 0
+        ? Number(selectedInvoice?.paidAmount ?? ledgerLockedPaid)
+        : Math.min(totalDue, Math.max(0, Number(form.paidAmount) || 0));
     const effectiveStatus = computeEffectiveStatus({
       dueDate: form.dueDate,
       totalDue,
       paidAmount,
-      status: selectedInvoice?.status || 'pending',
+      status: selectedInvoice?.status === 'cancelled' ? 'cancelled' : 'pending',
     });
 
     const nextVersion = selectedInvoice ? (selectedInvoice.version || 1) + 1 : 1;
@@ -671,7 +684,53 @@ export const InvoicesWorkspace: React.FC<InvoicesWorkspaceProps> = ({
     [selectedInvoice, payments]
   );
 
+  const recordedPaymentsTotal = useMemo(
+    () =>
+      Number(
+        selectedInvoiceInstallments
+          .reduce((sum, row) => sum + (Number(row.allocatedAmount) || 0), 0)
+          .toFixed(2)
+      ),
+    [selectedInvoiceInstallments]
+  );
+
+  const isPaidAmountLocked = Boolean(selectedInvoice && recordedPaymentsTotal > 0);
+
+  const handleDeletePaymentBit = async (payment: Payment, allocatedAmount: number) => {
+    if (!canDelete) return;
+    setDeletingPaymentId(payment.id);
+    setFeedback(null);
+    try {
+      await apiDeleteDoc('payments', payment.id);
+      setConfirmDeletePaymentId(null);
+      await onRefresh();
+      if (selectedInvoice) {
+        const nextPaid = Math.max(0, Number((selectedInvoice.paidAmount - allocatedAmount).toFixed(2)));
+        setForm((prev) => ({ ...prev, paidAmount: nextPaid }));
+      }
+      setFeedback({
+        type: 'ok',
+        text: `Deleted receipt ${payment.receiptNo || payment.reference}. Parent invoice balance and status have been recalculated.`,
+      });
+    } catch (error) {
+      setFeedback({
+        type: 'err',
+        text: error instanceof Error ? error.message : 'Unable to delete payment receipt.',
+      });
+    } finally {
+      setDeletingPaymentId(null);
+    }
+  };
+
   const handleDeleteInvoice = async (inv: Invoice) => {
+    const linkedCount = getInvoicePaymentInstallments(inv, payments).length;
+    if (linkedCount > 0) {
+      setFeedback({
+        type: 'err',
+        text: `Cannot delete ${inv.invoiceNo}: ${linkedCount} linked payment receipt${linkedCount === 1 ? '' : 's'} exist. Delete the payment receipt${linkedCount === 1 ? '' : 's'} first so balances stay reconciled.`,
+      });
+      return;
+    }
     try {
       await apiDeleteDoc('invoices', inv.id);
       await onRefresh();
@@ -907,14 +966,24 @@ export const InvoicesWorkspace: React.FC<InvoicesWorkspaceProps> = ({
                               {invInstallments.length > 0 ? '+ Pay Bit' : 'Record Payment'}
                             </button>
                           )}
-                          <button
-                            type="button"
-                            onClick={() => void handleDeleteInvoice(inv)}
-                            title="Delete Invoice"
-                            className="p-1.5 text-slate-400 hover:text-rose-700 rounded hover:bg-rose-50"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
+                          {canDelete && (
+                            <button
+                              type="button"
+                              onClick={() => void handleDeleteInvoice(inv)}
+                              title={
+                                invInstallments.length > 0
+                                  ? `Delete blocked: ${invInstallments.length} linked payment receipt(s)`
+                                  : 'Delete Invoice'
+                              }
+                              className={`p-1.5 rounded ${
+                                invInstallments.length > 0
+                                  ? 'text-slate-300 hover:text-amber-700 hover:bg-amber-50'
+                                  : 'text-slate-400 hover:text-rose-700 hover:bg-rose-50'
+                              }`}
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
                         </div>
                         {copiedId === inv.id && (
                           <span className="ml-2 text-xs text-emerald-700 font-medium">Copied</span>
@@ -1300,10 +1369,19 @@ export const InvoicesWorkspace: React.FC<InvoicesWorkspaceProps> = ({
                 min={0}
                 max={computedTotal}
                 step="0.01"
-                value={form.paidAmount}
+                value={isPaidAmountLocked ? selectedInvoice?.paidAmount ?? form.paidAmount : form.paidAmount}
+                disabled={isPaidAmountLocked}
                 onChange={(e) => setForm({ ...form, paidAmount: Number(e.target.value) || 0 })}
-                className="w-full px-3 py-2 text-sm font-mono-nums border border-slate-200 rounded-md"
+                className={`w-full px-3 py-2 text-sm font-mono-nums border border-slate-200 rounded-md ${
+                  isPaidAmountLocked ? 'bg-slate-100 text-slate-500 cursor-not-allowed' : ''
+                }`}
               />
+              {isPaidAmountLocked && (
+                <p className="text-[10px] text-slate-500 mt-1">
+                  Locked to {selectedInvoiceInstallments.length} recorded payment receipt
+                  {selectedInvoiceInstallments.length === 1 ? '' : 's'}. Delete receipts below to adjust balance.
+                </p>
+              )}
             </div>
             <div className="flex flex-col justify-end text-right">
               <span className="text-xs text-slate-500">TOTAL DUE ({form.currency})</span>
@@ -1454,27 +1532,63 @@ export const InvoicesWorkspace: React.FC<InvoicesWorkspaceProps> = ({
                         {formatMoney(row.remainingAfter, selectedInvoice.currency)}
                       </td>
                       <td className="py-2.5 px-4 text-right whitespace-nowrap">
-                        <button
-                          type="button"
-                          onClick={() => void handleTogglePaymentReconciled(row.payment)}
-                          className={`inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border ${
-                            row.payment.reconciled
-                              ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-                              : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
-                          }`}
-                        >
-                          {row.payment.reconciled ? (
-                            <>
-                              <CheckCircle2 className="w-3 h-3 text-emerald-600" />
-                              Reconciled
-                            </>
-                          ) : (
-                            <>
-                              <Clock className="w-3 h-3 text-slate-400" />
-                              Pending
-                            </>
+                        <div className="inline-flex items-center gap-1.5 justify-end">
+                          <button
+                            type="button"
+                            onClick={() => void handleTogglePaymentReconciled(row.payment)}
+                            className={`inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border ${
+                              row.payment.reconciled
+                                ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                                : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                            }`}
+                          >
+                            {row.payment.reconciled ? (
+                              <>
+                                <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                                Reconciled
+                              </>
+                            ) : (
+                              <>
+                                <Clock className="w-3 h-3 text-slate-400" />
+                                Pending
+                              </>
+                            )}
+                          </button>
+                          {canDelete && (
+                            confirmDeletePaymentId === row.payment.id ? (
+                              <span className="inline-flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  disabled={deletingPaymentId === row.payment.id}
+                                  onClick={() => void handleDeletePaymentBit(row.payment, row.allocatedAmount)}
+                                  className="px-2 py-1 text-[11px] font-medium bg-rose-700 text-white rounded hover:bg-rose-800 disabled:opacity-50"
+                                >
+                                  {deletingPaymentId === row.payment.id ? '...' : 'Confirm'}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeletePaymentId(null)}
+                                  className="px-1.5 py-1 text-[11px] text-slate-500 hover:text-slate-900"
+                                >
+                                  Cancel
+                                </button>
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                title={
+                                  (row.payment.allocations?.length || 0) > 1
+                                    ? 'Delete receipt (recalculates all linked invoices)'
+                                    : 'Delete payment receipt & recalculate balance'
+                                }
+                                onClick={() => setConfirmDeletePaymentId(row.payment.id)}
+                                className="p-1 text-slate-400 hover:text-rose-700 rounded hover:bg-rose-50"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )
                           )}
-                        </button>
+                        </div>
                       </td>
                     </tr>
                   ))
