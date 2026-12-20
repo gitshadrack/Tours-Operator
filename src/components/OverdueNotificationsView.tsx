@@ -38,6 +38,7 @@ export const OverdueNotificationsView: React.FC<OverdueNotificationsViewProps> =
   const [sendingId, setSendingId] = useState<string | null>(null);
   const [selectedLog, setSelectedLog] = useState<EmailLog | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [feedbackIsError, setFeedbackIsError] = useState(false);
 
   const automatedEmailsEnabled =
     tenant.enabledModules?.automatedOverdueEmails ??
@@ -65,6 +66,7 @@ export const OverdueNotificationsView: React.FC<OverdueNotificationsViewProps> =
     setFeedback(null);
     try {
       const count = await onRunBatchReminders(overdueInvoices);
+      setFeedbackIsError(false);
       setFeedback(`Processed ${count} overdue reminder notification${count === 1 ? '' : 's'}.`);
     } finally {
       setRunningBatch(false);
@@ -76,7 +78,11 @@ export const OverdueNotificationsView: React.FC<OverdueNotificationsViewProps> =
     setFeedback(null);
     try {
       await onSendReminder(inv);
+      setFeedbackIsError(false);
       setFeedback(`Reminder logged & dispatched for ${inv.invoiceNo} (${inv.customerEmail}).`);
+    } catch (err) {
+      setFeedbackIsError(true);
+      setFeedback(err instanceof Error ? err.message : 'Unable to send reminder.');
     } finally {
       setSendingId(null);
     }
@@ -95,12 +101,14 @@ export const OverdueNotificationsView: React.FC<OverdueNotificationsViewProps> =
       });
       setSchedFreqDays(freq);
       await onRefresh?.();
+      setFeedbackIsError(false);
       setFeedback(
         schedEnabled
           ? `Automated schedule saved — eligible overdue invoices reminded every ${freq} day(s).`
           : 'Automated overdue reminder schedule paused.'
       );
     } catch (err) {
+      setFeedbackIsError(true);
       setFeedback(err instanceof Error ? err.message : 'Unable to save reminder schedule.');
     } finally {
       setSavingSchedule(false);
@@ -118,10 +126,12 @@ export const OverdueNotificationsView: React.FC<OverdueNotificationsViewProps> =
       const res = await apiRunScheduledOverdue(window.location.origin);
       setLastAutoRunAt(res.lastAutoRunAt);
       await onRefresh?.();
+      setFeedbackIsError(false);
       setFeedback(
         `Scheduled check complete: ${res.processed} reminder(s) processed (${res.smtpSent} SMTP sent, ${res.outboxQueued} queued, ${res.skippedRecent} skipped within cooldown).`
       );
     } catch (err) {
+      setFeedbackIsError(true);
       setFeedback(err instanceof Error ? err.message : 'Unable to run scheduled reminders.');
     } finally {
       setRunningScheduled(false);
@@ -174,7 +184,13 @@ export const OverdueNotificationsView: React.FC<OverdueNotificationsViewProps> =
       </div>
 
       {feedback && (
-        <div className="bg-emerald-50 border border-emerald-200 rounded-lg px-4 py-3 text-xs font-medium text-emerald-900">
+        <div
+          className={`rounded-lg px-4 py-3 text-xs font-medium border ${
+            feedbackIsError
+              ? 'bg-rose-50 border-rose-200 text-rose-900'
+              : 'bg-emerald-50 border-emerald-200 text-emerald-900'
+          }`}
+        >
           {feedback}
         </div>
       )}

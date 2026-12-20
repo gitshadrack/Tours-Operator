@@ -823,6 +823,25 @@ export const InvoicesWorkspace: React.FC<InvoicesWorkspaceProps> = ({
         </div>
       )}
 
+      {feedback && (
+        <div
+          className={`px-4 py-3 rounded-lg text-xs font-medium border flex items-center justify-between gap-3 ${
+            feedback.type === 'ok'
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+              : 'bg-rose-50 border-rose-200 text-rose-900'
+          }`}
+        >
+          <span>{feedback.text}</span>
+          <button
+            type="button"
+            onClick={() => setFeedback(null)}
+            className="text-[11px] opacity-70 hover:opacity-100 whitespace-nowrap shrink-0"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
       {/* Invoice Register List */}
       <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
         <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-4">
