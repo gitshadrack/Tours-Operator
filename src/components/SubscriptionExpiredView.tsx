@@ -31,6 +31,7 @@ interface SubscriptionExpiredViewProps {
   platformSettings: PlatformSettings;
   onRefresh: () => Promise<void>;
   onStopImpersonation?: () => Promise<void>;
+  onSuperadminActivate?: () => Promise<void>;
   onSignOut: () => void;
 }
 
@@ -53,6 +54,7 @@ export const SubscriptionExpiredView: React.FC<SubscriptionExpiredViewProps> = (
   platformSettings,
   onRefresh,
   onStopImpersonation,
+  onSuperadminActivate,
   onSignOut,
 }) => {
   const canManageBilling = currentUser.role === 'admin' || currentUser.permissions?.includes('settings');
@@ -169,6 +171,16 @@ export const SubscriptionExpiredView: React.FC<SubscriptionExpiredViewProps> = (
         </div>
 
         <div className="flex items-center gap-2.5 shrink-0">
+          {!impersonatedBy && onStopImpersonation && (
+            <button
+              type="button"
+              onClick={() => void onStopImpersonation()}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold border border-emerald-200 bg-emerald-50 text-emerald-900 rounded-md hover:bg-emerald-100 whitespace-nowrap"
+            >
+              <ShieldCheck className="w-3.5 h-3.5" />
+              Superadmin
+            </button>
+          )}
           <button
             type="button"
             disabled={refreshing}
@@ -210,10 +222,38 @@ export const SubscriptionExpiredView: React.FC<SubscriptionExpiredViewProps> = (
                   'Access to bookings, vouchers, invoices, and statements is temporarily paused until your subscription is renewed.'}
               </p>
               <div className="text-xs font-mono-nums text-slate-500 pt-1">
-                Current Package: <span className="font-semibold text-slate-800">{tenant.packageName}</span> ·
+                Current Package: <span className="font-semibold text-slate-800">{tenant.packageName || tenant.plan || 'Unassigned'}</span> ·
+                Status: <span className="font-semibold text-slate-800">{tenant.subscriptionStatus || 'Unset'}</span> ·
+                Enabled: <span className="font-semibold text-slate-800">{tenant.isActive ? 'Yes' : 'No'}</span> ·
                 Period End: <span className="font-semibold text-slate-800">{tenant.currentPeriodEnd || '—'}</span> ·
                 Grace Period: {platformSettings.gracePeriodDays} day(s)
               </div>
+              {onSuperadminActivate && isDeactivated && (
+                <div className="pt-2">
+                  <button
+                    type="button"
+                    disabled={refreshing}
+                    onClick={async () => {
+                      setRefreshing(true);
+                      setFeedback(null);
+                      try {
+                        await onSuperadminActivate();
+                      } catch (err) {
+                        setFeedback({
+                          type: 'err',
+                          text: err instanceof Error ? err.message : 'Unable to activate workspace.',
+                        });
+                      } finally {
+                        setRefreshing(false);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-emerald-800 text-white rounded-md hover:bg-emerald-900 disabled:opacity-50"
+                  >
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    Activate Workspace Now
+                  </button>
+                </div>
+              )}
             </div>
           </div>
 

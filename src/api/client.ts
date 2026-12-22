@@ -69,7 +69,7 @@ import {
   type YearlyEarningsPoint,
 } from '../types';
 
-export const SUPERADMIN_EMAIL = 'njerishadrack@gmail.com';
+export const SUPERADMIN_EMAIL = 'sysnettechs@gmail.com';
 const OFFLINE_CACHE_KEY = 'tour_erp_offline_snapshot_v1';
 const ACTIVE_TENANT_KEY = 'tour_erp_active_tenant_id';
 const IMPERSONATED_TENANT_KEY = 'tour_erp_impersonated_tenant_id';
@@ -245,6 +245,41 @@ function normalizeValue(val: unknown): unknown {
 function normalizeDoc<T>(id: string, data: DocumentData): T {
   const norm = normalizeValue(data) as Record<string, unknown>;
   if (!norm.id) norm.id = id;
+  if (typeof norm.role === 'string' && ('uid' in norm || 'email' in norm || 'username' in norm)) {
+    const role = (norm.role as UserRole) || 'reservations';
+    if (!Array.isArray(norm.allowedUnitCodes) || norm.allowedUnitCodes.length === 0) {
+      norm.allowedUnitCodes = ['ALL'];
+    }
+    if (!Array.isArray(norm.permissions) || norm.permissions.length === 0) {
+      norm.permissions = DEFAULT_ROLE_PERMISSIONS[role] || ['dashboard'];
+    }
+    if (typeof norm.isActive !== 'boolean') norm.isActive = true;
+    if (typeof norm.defaultUnitCode !== 'string' || !norm.defaultUnitCode) norm.defaultUnitCode = 'HQ';
+    if (typeof norm.displayName !== 'string' || !norm.displayName) {
+      norm.displayName = String(norm.username || norm.email || 'User');
+    }
+    if (typeof norm.username !== 'string' || !norm.username) {
+      norm.username = String(norm.email || 'user').split('@')[0];
+    }
+    if (typeof norm.firstName !== 'string') norm.firstName = String(norm.displayName);
+    if (typeof norm.lastName !== 'string') norm.lastName = '';
+  }
+  if (typeof norm.subscriptionStatus === 'string' && 'ownerUid' in norm) {
+    if (!Array.isArray(norm.businessUnits) || norm.businessUnits.length === 0) {
+      norm.businessUnits = [
+        { code: 'HQ', name: 'Headquarters', city: '', invoicePrefix: 'INV', voucherPrefix: 'VCH' },
+      ];
+    }
+    if (!norm.enabledModules || typeof norm.enabledModules !== 'object') {
+      norm.enabledModules = { ...DEFAULT_PACKAGE_MODULES };
+    } else {
+      norm.enabledModules = { ...DEFAULT_PACKAGE_MODULES, ...(norm.enabledModules as Record<string, boolean>) };
+    }
+    if (typeof norm.isActive !== 'boolean') norm.isActive = true;
+    if (typeof norm.packageName !== 'string' || !norm.packageName) {
+      norm.packageName = String(norm.plan || norm.packageId || '');
+    }
+  }
   return norm as T;
 }
 
@@ -378,10 +413,11 @@ function computeSubscriptionState(tenant: Tenant, graceDays = 3): SubscriptionSt
     return { effectiveStatus: 'Inactive', isLocked: true, lockReason: 'This agency workspace has been deactivated by the administrator.' };
   }
   const today = new Date().toISOString().slice(0, 10);
-  if (tenant.subscriptionStatus === 'Waiting Approval') {
+  const status = String(tenant.subscriptionStatus || '').trim().toLowerCase();
+  if (status === 'waiting approval') {
     return { effectiveStatus: 'Waiting Approval', isLocked: false };
   }
-  if (tenant.subscriptionStatus === 'Trial') {
+  if (status === 'trial') {
     if (tenant.trialEndsAt && tenant.trialEndsAt.slice(0, 10) < today) {
       const graceEnd = new Date(`${tenant.trialEndsAt.slice(0, 10)}T00:00:00Z`);
       graceEnd.setUTCDate(graceEnd.getUTCDate() + Math.max(0, graceDays));
@@ -395,7 +431,7 @@ function computeSubscriptionState(tenant: Tenant, graceDays = 3): SubscriptionSt
     }
     return { effectiveStatus: 'Trial', isLocked: false };
   }
-  if (tenant.subscriptionStatus === 'Active') {
+  if (status === 'active') {
     if (tenant.currentPeriodEnd && tenant.currentPeriodEnd.slice(0, 10) < today) {
       const graceEnd = new Date(`${tenant.currentPeriodEnd.slice(0, 10)}T00:00:00Z`);
       graceEnd.setUTCDate(graceEnd.getUTCDate() + Math.max(0, graceDays));
@@ -409,7 +445,7 @@ function computeSubscriptionState(tenant: Tenant, graceDays = 3): SubscriptionSt
     }
     return { effectiveStatus: 'Active', isLocked: false };
   }
-  if (tenant.subscriptionStatus === 'Expired') {
+  if (status === 'expired') {
     return { effectiveStatus: 'Expired', isLocked: true, lockReason: 'Your subscription has expired. Please renew to restore access.' };
   }
   return { effectiveStatus: 'Inactive', isLocked: true, lockReason: 'Workspace is inactive.' };
@@ -439,6 +475,30 @@ function requireSignedInVerified(): FirebaseUser {
     throw new Error('Please verify your email address first before accessing workspace data.');
   }
   return user;
+}
+
+async function ensureAuthTokenReady(forceRefresh = false): Promise<FirebaseUser> {
+  if (typeof auth.authStateReady === 'function') {
+    await auth.authStateReady();
+  }
+  const user = requireSignedInVerified();
+  try {
+    await user.getIdToken(forceRefresh);
+  } catch (err) {
+    if (!auth.currentUser) {
+      onUnauthorizedHandler?.('Your sign-in session ended. Please sign in again.');
+      throw new Error('Your sign-in session ended. Please sign in again.');
+    }
+    throw err;
+  }
+  return user;
+}
+
+function isPermissionDeniedError(err: unknown): boolean {
+  const code =
+    err && typeof err === 'object' && 'code' in err ? String((err as { code: unknown }).code) : '';
+  const msg = err instanceof Error ? err.message : String(err);
+  return code === 'permission-denied' || msg.toLowerCase().includes('missing or insufficient permissions');
 }
 
 function requireActiveTenantId(): string {
@@ -668,6 +728,7 @@ export async function apiSignInWithGoogle(rememberMe = true): Promise<FirebaseUs
     const provider = new GoogleAuthProvider();
     provider.setCustomParameters({ prompt: 'select_account' });
     const cred = await signInWithPopup(auth, provider);
+    await cred.user.getIdToken(true).catch(() => undefined);
     inMemoryToken = cred.user.uid;
     return cred.user;
   } catch (err) {
@@ -683,6 +744,7 @@ export async function apiSignInWithEmail(
   try {
     await setPersistence(auth, rememberMe ? browserLocalPersistence : browserSessionPersistence);
     const cred = await signInWithEmailAndPassword(auth, email.trim().toLowerCase(), password);
+    await cred.user.getIdToken(true).catch(() => undefined);
     inMemoryToken = cred.user.uid;
     return cred.user;
   } catch (err) {
@@ -771,6 +833,9 @@ export async function apiDiscoverWorkspaces(
     throw new Error('Not signed in.');
   }
   await fbUser.reload().catch(() => undefined);
+  if (fbUser.emailVerified) {
+    await fbUser.getIdToken(true).catch(() => undefined);
+  }
   const email = (fbUser.email || '').toLowerCase();
   const isSuperadmin = Boolean(fbUser.emailVerified && email === SUPERADMIN_EMAIL);
 
@@ -913,7 +978,7 @@ export async function apiAcceptInvite(invite: PendingWorkspaceInvite): Promise<A
 }
 
 export async function apiInitializeAlohaWorkspace(): Promise<AuthResponse> {
-  const fbUser = requireSignedInVerified();
+  const fbUser = await ensureAuthTokenReady();
   if (!isCurrentUserSuperadmin()) {
     throw new Error('Only the platform owner can initialize the Aloha Tours & Safaris workspace.');
   }
@@ -1122,7 +1187,7 @@ export async function apiRegisterBusiness(payload: RegisterBusinessPayload): Pro
 }
 
 export async function apiEnterTenantWorkspace(tenantId: string): Promise<AuthResponse> {
-  const fbUser = requireSignedInVerified();
+  const fbUser = await ensureAuthTokenReady();
   const [tenantSnap, memberSnap] = await Promise.all([
     getDoc(doc(db, 'tenants', tenantId)),
     getDoc(doc(db, 'tenants', tenantId, 'members', fbUser.uid)),
@@ -1153,7 +1218,7 @@ export async function apiEnterTenantWorkspace(tenantId: string): Promise<AuthRes
 
 export async function apiStopImpersonation(): Promise<AuthResponse> {
   const fbUser = requireSignedInVerified();
-  setActiveTenantId(null, true);
+  clearActiveTenantSelection();
   if (!isCurrentUserSuperadmin()) {
     throw new Error('Only superadmin can return to the platform console.');
   }
@@ -1166,7 +1231,7 @@ export async function apiStopImpersonation(): Promise<AuthResponse> {
 }
 
 export async function apiRestoreSession(): Promise<AuthResponse> {
-  const fbUser = requireSignedInVerified();
+  const fbUser = await ensureAuthTokenReady();
   const impersonatedId = getImpersonatedTenantId();
   if (impersonatedId && isCurrentUserSuperadmin()) {
     const tSnap = await getDoc(doc(db, 'tenants', impersonatedId));
@@ -1224,7 +1289,7 @@ async function readSubcollection<T>(tenantId: string, subName: string, extraCons
 }
 
 export async function apiFetchBootstrap(): Promise<BootstrapResponse> {
-  const fbUser = requireSignedInVerified();
+  const fbUser = await ensureAuthTokenReady();
   const tenantId = requireActiveTenantId();
   const impersonatedId = getImpersonatedTenantId();
   const isSuper = isCurrentUserSuperadmin();
@@ -2317,13 +2382,36 @@ async function deleteSubcollectionDocs(tenantId: string, subName: string): Promi
 }
 
 export async function apiFetchSuperadminOverview(): Promise<SuperadminOverviewResponse> {
-  requireSignedInVerified();
+  const fbUser = await ensureAuthTokenReady();
   if (!isCurrentUserSuperadmin()) {
     throw new Error('Platform Superadmin access required.');
   }
 
-  const [tenantsSnap, platform, txSnap] = await Promise.all([
-    getDocs(query(collection(db, 'tenants'), limit(100))),
+  let tenantsSnap;
+  const tenantsQuery = query(collection(db, 'tenants'), limit(100));
+  try {
+    tenantsSnap = await getDocs(tenantsQuery);
+  } catch (err) {
+    if (!auth.currentUser) {
+      onUnauthorizedHandler?.('Your sign-in session ended. Please sign in again.');
+      throw new Error('Your sign-in session ended. Please sign in again.');
+    }
+    if (isPermissionDeniedError(err) && isCurrentUserSuperadmin()) {
+      try {
+        await fbUser.getIdToken(true);
+        tenantsSnap = await getDocs(tenantsQuery);
+      } catch (retryErr) {
+        if (!auth.currentUser) {
+          onUnauthorizedHandler?.('Your sign-in session ended. Please sign in again.');
+          throw new Error('Your sign-in session ended. Please sign in again.');
+        }
+        handleFirestoreError(retryErr, OperationType.LIST, 'tenants');
+      }
+    } else {
+      handleFirestoreError(err, OperationType.LIST, 'tenants');
+    }
+  }
+  const [platform, txSnap] = await Promise.all([
     fetchPlatformPackagesAndSettings(),
     getDocs(query(collection(db, 'subscriptionTransactions'), limit(200))).catch(() => null),
   ]);
@@ -2533,7 +2621,15 @@ export async function apiSuperadminUpdateTenantStatus(
   requireSignedInVerified();
   if (!isCurrentUserSuperadmin()) throw new Error('Superadmin access required.');
   const ref = doc(db, 'tenants', tenantId);
-  await updateDoc(ref, stripUndefined({ ...payload, updatedAt: serverTimestamp() }));
+  const updates: Record<string, unknown> = { ...payload };
+  if (payload.isActive === true && !payload.subscriptionStatus) {
+    const curSnap = await getDoc(ref);
+    const curStatus = String(curSnap.data()?.subscriptionStatus || '').trim().toLowerCase();
+    if (!curStatus || curStatus === 'inactive') {
+      updates.subscriptionStatus = 'Active';
+    }
+  }
+  await updateDoc(ref, stripUndefined({ ...updates, updatedAt: serverTimestamp() }));
   const snap = await getDoc(ref);
   return { tenant: normalizeDoc<Tenant>(snap.id, snap.data()!) };
 }

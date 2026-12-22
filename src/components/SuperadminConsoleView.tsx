@@ -218,10 +218,18 @@ export const SuperadminConsoleView: React.FC<SuperadminConsoleViewProps> = ({
       setOverview(data);
       setSettingsForm(data.platformSettings);
     } catch (err) {
-      setFeedback({
-        type: 'err',
-        text: err instanceof Error ? err.message : 'Unable to load Superadmin control plane.',
-      });
+      let text = err instanceof Error ? err.message : 'Unable to load Superadmin control plane.';
+      try {
+        const parsed = JSON.parse(text) as { error?: string; operationType?: string; path?: string; authInfo?: { email?: string } };
+        if (parsed && typeof parsed.error === 'string') {
+          text = parsed.authInfo?.email
+            ? `${parsed.error} (${parsed.operationType || 'read'} on ${parsed.path || 'data'} as ${parsed.authInfo.email})`
+            : 'Your sign-in session ended. Please sign in again to open the Superadmin console.';
+        }
+      } catch {
+        // Plain text error message
+      }
+      setFeedback({ type: 'err', text });
     } finally {
       setLoading(false);
     }
@@ -317,8 +325,12 @@ export const SuperadminConsoleView: React.FC<SuperadminConsoleViewProps> = ({
   const handleToggleBusinessActive = async (item: SuperadminTenantSummary) => {
     setFeedback(null);
     try {
-      const nextActive = !item.tenant.isActive;
-      await apiSuperadminUpdateTenantStatus(item.tenant.id, { isActive: nextActive });
+      const isCurrentlyActive = item.tenant.isActive && item.effectiveStatus !== 'Inactive';
+      const nextActive = !isCurrentlyActive;
+      await apiSuperadminUpdateTenantStatus(item.tenant.id, {
+        isActive: nextActive,
+        ...(nextActive ? { subscriptionStatus: 'Active' } : {}),
+      });
       setFeedback({
         type: 'ok',
         text: `"${item.tenant.name}" has been ${nextActive ? 'Activated' : 'Deactivated'}.`,
@@ -1167,12 +1179,12 @@ export const SuperadminConsoleView: React.FC<SuperadminConsoleViewProps> = ({
                                   type="button"
                                   onClick={() => void handleToggleBusinessActive(item)}
                                   className={`px-2 py-1 text-[11px] font-medium border rounded ${
-                                    tenant.isActive
+                                    tenant.isActive && item.effectiveStatus !== 'Inactive'
                                       ? 'border-amber-200 text-amber-800 hover:bg-amber-50'
                                       : 'border-emerald-200 text-emerald-800 hover:bg-emerald-50'
                                   }`}
                                 >
-                                  {tenant.isActive ? 'Deactivate' : 'Activate'}
+                                  {tenant.isActive && item.effectiveStatus !== 'Inactive' ? 'Deactivate' : 'Activate'}
                                 </button>
                                 <button
                                   type="button"

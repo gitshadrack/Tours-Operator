@@ -20,7 +20,7 @@ service cloud.firestore {
     }
 
     function isSuperAdmin() {
-      return isVerified() && userEmail() == 'njerishadrack@gmail.com';
+      return isVerified() && userEmail() == 'sysnettechs@gmail.com';
     }
 
     function memberPath(tenantId) {
@@ -383,7 +383,9 @@ service cloud.firestore {
     }
 
     match /subscriptionTransactions/{txId} {
-      allow read: if isSuperAdmin()
+      allow get: if isSuperAdmin()
+        || (isVerified() && isMember(resource.data.tenantId));
+      allow list: if isSuperAdmin()
         || (isVerified() && isMember(resource.data.tenantId));
       allow create: if isValidSubscriptionTx(request.resource.data)
         && (
@@ -399,8 +401,10 @@ service cloud.firestore {
 
     // --- Multi-Tenant Workspaces ---
     match /tenants/{tenantId} {
-      allow read: if isSuperAdmin()
+      allow get: if isSuperAdmin()
         || isMember(tenantId)
+        || (isVerified() && resource.data.ownerUid == request.auth.uid);
+      allow list: if isSuperAdmin()
         || (isVerified() && resource.data.ownerUid == request.auth.uid);
 
       allow create: if isVerified()
@@ -424,9 +428,11 @@ service cloud.firestore {
 
       // --- Members (keyed by Firebase Auth UID) ---
       match /members/{memberId} {
-        allow read: if isSuperAdmin()
+        allow get: if isSuperAdmin()
           || isMember(tenantId)
           || (isVerified() && memberId == request.auth.uid);
+        allow list: if isSuperAdmin()
+          || isMember(tenantId);
 
         allow create: if isValidMember(request.resource.data, tenantId, memberId)
           && (
@@ -484,7 +490,10 @@ service cloud.firestore {
 
       // --- Email-Based Invites ---
       match /invites/{inviteId} {
-        allow read: if isSuperAdmin()
+        allow get: if isSuperAdmin()
+          || isTenantAdmin(tenantId)
+          || (isVerified() && resource.data.email == userEmail());
+        allow list: if isSuperAdmin()
           || isTenantAdmin(tenantId)
           || (isVerified() && resource.data.email == userEmail());
         allow create: if isTenantAdmin(tenantId) && isValidInvite(request.resource.data, tenantId, inviteId);
@@ -527,7 +536,7 @@ service cloud.firestore {
         allow read: if isStaff(tenantId)
           || (isMember(tenantId) && resource.data.requestedByUid == request.auth.uid)
           || isClientOf(tenantId, resource.data);
-        allow create: if isMember(tenantId)
+        allow create: if (isSuperAdmin() || isMember(tenantId))
           && isValidBookingRequest(request.resource.data, tenantId)
           && (isStaff(tenantId) || request.resource.data.requestedByUid == request.auth.uid);
         allow update: if isStaff(tenantId) && isValidBookingRequest(request.resource.data, tenantId);
@@ -601,7 +610,7 @@ service cloud.firestore {
       // --- Audit Logs (Append-only) ---
       match /auditLogs/{logId} {
         allow read: if isStaff(tenantId);
-        allow create: if isMember(tenantId)
+        allow create: if (isSuperAdmin() || isMember(tenantId))
           && isValidAuditLog(request.resource.data, tenantId)
           && (isSuperAdmin() || request.resource.data.actorUid == request.auth.uid);
         allow update: if false;

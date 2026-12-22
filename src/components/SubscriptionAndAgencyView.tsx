@@ -1072,7 +1072,9 @@ export const SubscriptionAndAgencyView: React.FC<SubscriptionAndAgencyViewProps>
                   </div>
                   <div className="text-slate-500">
                     {u.email || 'No email'} ·{' '}
-                    {u.allowedUnitCodes.includes('ALL') ? 'All Units' : u.allowedUnitCodes.join(', ')}
+                    {!Array.isArray(u.allowedUnitCodes) || u.allowedUnitCodes.length === 0 || u.allowedUnitCodes.includes('ALL')
+                      ? 'All Units'
+                      : u.allowedUnitCodes.join(', ')}
                   </div>
                 </div>
                 <span className="inline-flex items-center gap-1 font-medium text-emerald-800 shrink-0">

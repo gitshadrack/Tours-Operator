@@ -113,7 +113,8 @@ export const UsersManagementView: React.FC<UsersManagementViewProps> = ({
   const openEditModal = (u: ErpUser) => {
     setEditingUser(u);
     setFeedback(null);
-    const allUnits = u.allowedUnitCodes.includes('ALL');
+    const safeUnits = Array.isArray(u.allowedUnitCodes) ? u.allowedUnitCodes : ['ALL'];
+    const allUnits = safeUnits.length === 0 || safeUnits.includes('ALL');
     setForm({
       prefix: u.prefix || 'Mr.',
       firstName: u.firstName,
@@ -126,7 +127,7 @@ export const UsersManagementView: React.FC<UsersManagementViewProps> = ({
       customRoleName: u.customRoleName || '',
       permissions: u.permissions?.length ? [...u.permissions] : [...DEFAULT_ROLE_PERMISSIONS[u.role]],
       allUnits,
-      unitCodes: allUnits ? tenant.businessUnits.map((b) => b.code) : [...u.allowedUnitCodes],
+      unitCodes: allUnits ? tenant.businessUnits.map((b) => b.code) : [...safeUnits],
       defaultUnitCode: u.defaultUnitCode || tenant.businessUnits[0]?.code || 'ATS',
       isActive: u.isActive,
       contactId: u.contactId || clientContacts[0]?.id || '',
@@ -394,9 +395,11 @@ export const UsersManagementView: React.FC<UsersManagementViewProps> = ({
                     u.role === 'custom' && u.customRoleName
                       ? u.customRoleName
                       : ROLE_LABELS[u.role] || u.role;
-                  const branchLabel = u.allowedUnitCodes.includes('ALL')
-                    ? 'All Units'
-                    : u.allowedUnitCodes.join(', ');
+                  const safeUnits = Array.isArray(u.allowedUnitCodes) ? u.allowedUnitCodes : ['ALL'];
+                  const branchLabel =
+                    safeUnits.length === 0 || safeUnits.includes('ALL')
+                      ? 'All Units'
+                      : safeUnits.join(', ');
                   const linkedClient = u.contactId
                     ? clientContacts.find((c) => c.id === u.contactId)?.name
                     : '';

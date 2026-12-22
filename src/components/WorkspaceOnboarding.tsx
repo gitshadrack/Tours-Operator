@@ -26,6 +26,7 @@ import {
   apiSignInWithEmail,
   apiSignInWithGoogle,
   apiSignOut,
+  setActiveTenantId,
   SUPERADMIN_EMAIL,
   type AuthResponse,
   type PendingWorkspaceInvite,
@@ -267,6 +268,7 @@ export const WorkspaceOnboarding: React.FC<WorkspaceOnboardingProps> = ({
 
   const handleEnterSuperadmin = () => {
     if (!auth.currentUser) return;
+    setActiveTenantId(null, false);
     onAuthSuccess({
       token: auth.currentUser.uid,
       user: {

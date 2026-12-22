@@ -29,12 +29,14 @@ import {
   apiSendOverdueEmail,
   apiSignOut,
   apiStopImpersonation,
+  apiSuperadminUpdateTenantStatus,
   AuthResponse,
   clearOfflineSnapshot,
   LiveFxRatesResponse,
   loadOfflineSnapshot,
   setAuthToken,
   setOnUnauthorizedHandler,
+  SUPERADMIN_EMAIL,
   SubscriptionStateInfo,
 } from './api/client';
 import { auth } from './firebase';
@@ -154,6 +156,8 @@ function AppShell() {
   const [loginBrandName, setLoginBrandName] = useState('Tours & Travels Agency Operations');
   const loginLoaderTimerRef = useRef<number | null>(null);
   const loginExitTimerRef = useRef<number | null>(null);
+  const manualSignOutRef = useRef(false);
+  const hasActiveUserRef = useRef(false);
   const [sessionNotice, setSessionNotice] = useState<string | null>(null);
   const [offlineCachedAt, setOfflineCachedAt] = useState<string | null>(null);
   const [registeringNewBusiness, setRegisteringNewBusiness] = useState(false);
@@ -284,6 +288,8 @@ function AppShell() {
       }
 
       setSessionNotice(null);
+      manualSignOutRef.current = false;
+      hasActiveUserRef.current = true;
       setAuthToken(auth.token);
       setCurrentUser(auth.user);
       setActiveTenant(auth.tenant);
@@ -389,6 +395,8 @@ function AppShell() {
   }, []);
 
   const handleSignOut = useCallback(() => {
+    manualSignOutRef.current = true;
+    hasActiveUserRef.current = false;
     setSessionNotice(null);
     void apiSignOut().catch(() => undefined);
     clearWorkspaceState();
@@ -406,7 +414,22 @@ function AppShell() {
     let cancelled = false;
     let initialResolved = false;
     const unsubscribe = onAuthStateChanged(auth, (fbUser) => {
-      if (cancelled || initialResolved) return;
+      if (cancelled) return;
+      if (initialResolved) {
+        if (!fbUser) {
+          const wasSignedIn = hasActiveUserRef.current;
+          const wasManual = manualSignOutRef.current;
+          manualSignOutRef.current = false;
+          hasActiveUserRef.current = false;
+          if (wasSignedIn) {
+            clearWorkspaceState();
+            if (!wasManual) {
+              setSessionNotice('Your sign-in session ended. Please sign in again.');
+            }
+          }
+        }
+        return;
+      }
       initialResolved = true;
       if (!fbUser) {
         setRestoringSession(false);
@@ -450,7 +473,7 @@ function AppShell() {
       cancelled = true;
       unsubscribe();
     };
-  }, [handleAuthSuccess, applyBootstrapData]);
+  }, [handleAuthSuccess, applyBootstrapData, clearWorkspaceState]);
 
   const activeRole: UserRole = currentUser?.role || 'reservations';
   const activePermissions: AppPermission[] = useMemo(
@@ -460,13 +483,15 @@ function AppShell() {
 
   // Filter business units permitted for the signed-in user
   const allowedUnits = useMemo(() => {
-    if (!activeTenant) return [];
-    if (!currentUser || currentUser.allowedUnitCodes.includes('ALL')) {
-      return activeTenant.businessUnits;
+    const units = Array.isArray(activeTenant?.businessUnits) ? activeTenant.businessUnits : [];
+    if (!activeTenant || units.length === 0) return [];
+    const allowedCodes = Array.isArray(currentUser?.allowedUnitCodes) ? currentUser.allowedUnitCodes : ['ALL'];
+    if (!currentUser || allowedCodes.length === 0 || allowedCodes.includes('ALL')) {
+      return units;
     }
-    const allowedSet = new Set(currentUser.allowedUnitCodes);
-    const matched = activeTenant.businessUnits.filter((u) => allowedSet.has(u.code));
-    return matched.length > 0 ? matched : activeTenant.businessUnits;
+    const allowedSet = new Set(allowedCodes);
+    const matched = units.filter((u) => allowedSet.has(u.code));
+    return matched.length > 0 ? matched : units;
   }, [activeTenant, currentUser]);
 
   useEffect(() => {
@@ -632,6 +657,11 @@ function AppShell() {
 
   // Subscription Expiry / Deactivation Lockout Gate
   if (subscriptionState?.isLocked && platformSettings) {
+    const canReturnToSuperadmin = Boolean(
+      impersonatedBy ||
+      currentUser?.isSuperadmin ||
+      (auth.currentUser?.emailVerified && auth.currentUser.email?.toLowerCase() === SUPERADMIN_EMAIL)
+    );
     return (
       <>
         <Suspense fallback={<WorkspaceSuspenseFallback />}>
@@ -643,7 +673,18 @@ function AppShell() {
             availablePackages={availablePackages}
             platformSettings={platformSettings}
             onRefresh={refreshBootstrap}
-            onStopImpersonation={impersonatedBy ? handleStopImpersonation : undefined}
+            onStopImpersonation={canReturnToSuperadmin ? handleStopImpersonation : undefined}
+            onSuperadminActivate={
+              canReturnToSuperadmin
+                ? async () => {
+                    await apiSuperadminUpdateTenantStatus(activeTenant.id, {
+                      isActive: true,
+                      subscriptionStatus: 'Active',
+                    });
+                    await refreshBootstrap();
+                  }
+                : undefined
+            }
             onSignOut={handleSignOut}
           />
         </Suspense>
@@ -767,6 +808,10 @@ function AppShell() {
       : ROLE_LABELS[activeRole];
 
   const isSidebarCollapsed = sidebarCollapsed && !mobileMenuOpen;
+  const isPlatformOwner = Boolean(
+    currentUser?.isSuperadmin ||
+      (auth.currentUser?.emailVerified && auth.currentUser.email?.toLowerCase() === SUPERADMIN_EMAIL)
+  );
 
   return (
     <div className="min-h-screen bg-stone-50 flex">
@@ -999,7 +1044,18 @@ function AppShell() {
           })}
         </nav>
 
-        <div className="p-3 border-t border-slate-800">
+        <div className="p-3 border-t border-slate-800 space-y-1">
+          {isPlatformOwner && (
+            <button
+              type="button"
+              title={isSidebarCollapsed ? 'Superadmin Console' : undefined}
+              onClick={() => void handleStopImpersonation()}
+              className="w-full flex items-center gap-3 px-3 py-2 rounded-md text-xs font-medium text-emerald-400 hover:text-emerald-200 hover:bg-slate-900"
+            >
+              <ShieldCheck className="w-4 h-4 shrink-0" />
+              {!isSidebarCollapsed && <span>Superadmin Console</span>}
+            </button>
+          )}
           <button
             type="button"
             title={isSidebarCollapsed ? 'Sign Out' : undefined}
@@ -1071,6 +1127,17 @@ function AppShell() {
           </div>
 
           <div className="flex items-center gap-3 shrink-0">
+            {isPlatformOwner && !impersonatedBy && (
+              <button
+                type="button"
+                onClick={() => void handleStopImpersonation()}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold border border-emerald-200 bg-emerald-50 text-emerald-900 rounded-md hover:bg-emerald-100 whitespace-nowrap shrink-0"
+                title="Switch to Platform Superadmin Console"
+              >
+                <ShieldCheck className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Superadmin</span>
+              </button>
+            )}
             <PWAInstallButton />
             {/* Live Real-Time FX Ticker */}
             {activeTenant.enabledModules?.multiCurrency !== false && liveFxInfo && (
