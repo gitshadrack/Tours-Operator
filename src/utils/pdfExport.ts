@@ -15,7 +15,7 @@ import {
   VoucherCopyEdition,
 } from '../types';
 
-export const ALOHA_LOGO_PATH = '/src/assets/images/aloha_leopard_logo_1797438975698.jpg';
+export const ALOHA_LOGO_PATH = '/assets/images/aloha_logo_official.png';
 export const DEFAULT_AGENCY_LOGO_PATH = '/pwa-192x192.png';
 export const LOGO_ASSET_PATH = DEFAULT_AGENCY_LOGO_PATH;
 

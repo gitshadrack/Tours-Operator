@@ -2,8 +2,6 @@ import React, { useMemo, useState } from 'react';
 import {
   CheckCircle2,
   Edit3,
-  Eye,
-  EyeOff,
   KeyRound,
   Plus,
   Search,
@@ -13,7 +11,7 @@ import {
   UserX,
   XCircle,
 } from 'lucide-react';
-import { apiCreateUser, apiDeleteUser, apiUpdateUser } from '../api/client';
+import { apiCreateUser, apiDeleteUser, apiSendPasswordReset, apiUpdateUser } from '../api/client';
 import {
   ALL_PERMISSIONS,
   AppPermission,
@@ -49,7 +47,6 @@ export const UsersManagementView: React.FC<UsersManagementViewProps> = ({
   const [showModal, setShowModal] = useState(false);
   const [editingUser, setEditingUser] = useState<ErpUser | null>(null);
   const [saving, setSaving] = useState(false);
-  const [showPass, setShowPass] = useState(false);
 
   const [form, setForm] = useState({
     prefix: 'Mr.',
@@ -69,11 +66,8 @@ export const UsersManagementView: React.FC<UsersManagementViewProps> = ({
     contactId: '',
   });
 
-  // Reset Password Modal state
+  // Send Password Reset Email Modal state
   const [resetTarget, setResetTarget] = useState<ErpUser | null>(null);
-  const [resetPass, setResetPass] = useState('');
-  const [resetConfirmPass, setResetConfirmPass] = useState('');
-  const [showResetPass, setShowResetPass] = useState(false);
   const [resetting, setResetting] = useState(false);
 
   const clientContacts = useMemo(() => contacts.filter((c) => c.type === 'client'), [contacts]);
@@ -96,7 +90,6 @@ export const UsersManagementView: React.FC<UsersManagementViewProps> = ({
   const openCreateModal = () => {
     setEditingUser(null);
     setFeedback(null);
-    setShowPass(false);
     setForm({
       prefix: 'Mr.',
       firstName: '',
@@ -120,7 +113,6 @@ export const UsersManagementView: React.FC<UsersManagementViewProps> = ({
   const openEditModal = (u: ErpUser) => {
     setEditingUser(u);
     setFeedback(null);
-    setShowPass(false);
     const allUnits = u.allowedUnitCodes.includes('ALL');
     setForm({
       prefix: u.prefix || 'Mr.',
@@ -176,25 +168,19 @@ export const UsersManagementView: React.FC<UsersManagementViewProps> = ({
     e.preventDefault();
     setFeedback(null);
 
-    if (!form.username.trim() || !/^[a-zA-Z0-9._-]{3,40}$/.test(form.username.trim())) {
+    if (!form.email.trim() || !form.email.trim().includes('@')) {
       setFeedback({
         type: 'err',
-        text: 'Username must be 3–40 characters (letters, numbers, dot, underscore, or hyphen).',
+        text: 'A valid email address is required so the user can sign in with Google or Email/Password.',
       });
       return;
     }
 
-    if (!editingUser) {
-      if (form.password.length < 6) {
-        setFeedback({ type: 'err', text: 'Password must be at least 6 characters.' });
-        return;
-      }
-      if (form.password !== form.confirmPassword) {
-        setFeedback({ type: 'err', text: 'Password and Confirm Password do not match.' });
-        return;
-      }
-    } else if (form.password && form.password !== form.confirmPassword) {
-      setFeedback({ type: 'err', text: 'New password and Confirm Password do not match.' });
+    if (!form.username.trim() || !/^[a-zA-Z0-9._-]{3,40}$/.test(form.username.trim())) {
+      setFeedback({
+        type: 'err',
+        text: 'Username handle must be 3–40 characters (letters, numbers, dot, underscore, or hyphen).',
+      });
       return;
     }
 
@@ -211,10 +197,8 @@ export const UsersManagementView: React.FC<UsersManagementViewProps> = ({
           prefix: form.prefix,
           firstName: form.firstName.trim(),
           lastName: form.lastName.trim(),
-          email: form.email.trim(),
+          email: form.email.trim().toLowerCase(),
           username: form.username.trim(),
-          password: form.password,
-          confirmPassword: form.confirmPassword,
           role: form.role,
           customRoleName: form.role === 'custom' ? form.customRoleName.trim() : undefined,
           permissions: form.permissions,
@@ -223,15 +207,17 @@ export const UsersManagementView: React.FC<UsersManagementViewProps> = ({
           isActive: form.isActive,
           contactId: form.role === 'client' ? form.contactId : undefined,
         });
-        setFeedback({ type: 'ok', text: `Created user login "${form.username.trim()}".` });
+        setFeedback({
+          type: 'ok',
+          text: `Invited "${form.email.trim().toLowerCase()}" (@${form.username.trim()}). When they sign in with this email, they will join ${tenant.name} automatically.`,
+        });
       } else {
         await apiUpdateUser(editingUser.id, {
           prefix: form.prefix,
           firstName: form.firstName.trim(),
           lastName: form.lastName.trim(),
-          email: form.email.trim(),
+          email: form.email.trim().toLowerCase(),
           username: form.username.trim(),
-          ...(form.password ? { newPassword: form.password, confirmPassword: form.confirmPassword } : {}),
           role: form.role,
           customRoleName: form.role === 'custom' ? form.customRoleName.trim() : undefined,
           permissions: form.permissions,
@@ -278,29 +264,21 @@ export const UsersManagementView: React.FC<UsersManagementViewProps> = ({
 
   const handleCommitResetPassword = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!resetTarget) return;
-    if (resetPass.length < 6) {
-      setFeedback({ type: 'err', text: 'New password must be at least 6 characters.' });
-      return;
-    }
-    if (resetPass !== resetConfirmPass) {
-      setFeedback({ type: 'err', text: 'Passwords do not match.' });
+    if (!resetTarget || !resetTarget.email) {
+      setFeedback({ type: 'err', text: 'This user does not have an email address on file.' });
       return;
     }
     setResetting(true);
     setFeedback(null);
     try {
-      await apiUpdateUser(resetTarget.id, {
-        newPassword: resetPass,
-        confirmPassword: resetConfirmPass,
+      await apiSendPasswordReset(resetTarget.email);
+      setFeedback({
+        type: 'ok',
+        text: `Password reset email sent to ${resetTarget.email}. (Google Sign-In users manage their password through Google.)`,
       });
-      setFeedback({ type: 'ok', text: `Password reset for "${resetTarget.username}".` });
       setResetTarget(null);
-      setResetPass('');
-      setResetConfirmPass('');
-      await onRefresh();
     } catch (err) {
-      setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Password reset failed.' });
+      setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Unable to send reset email.' });
     } finally {
       setResetting(false);
     }
@@ -446,7 +424,12 @@ export const UsersManagementView: React.FC<UsersManagementViewProps> = ({
                       </td>
                       <td className="py-2.5 px-4 text-xs text-slate-600">{u.email || '—'}</td>
                       <td className="py-2.5 px-4 text-xs whitespace-nowrap">
-                        {u.isActive ? (
+                        {u.lastLoginAt === 'INVITED' ? (
+                          <span className="inline-flex items-center gap-1.5 font-medium text-amber-800">
+                            <KeyRound className="w-3.5 h-3.5 text-amber-600" />
+                            Invited (Pending)
+                          </span>
+                        ) : u.isActive ? (
                           <span className="inline-flex items-center gap-1.5 font-medium text-emerald-800">
                             <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
                             Active
@@ -469,20 +452,17 @@ export const UsersManagementView: React.FC<UsersManagementViewProps> = ({
                             <Edit3 className="w-3 h-3" />
                             Edit
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setResetTarget(u);
-                              setResetPass('');
-                              setResetConfirmPass('');
-                              setShowResetPass(false);
-                            }}
-                            className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium border border-slate-200 rounded text-slate-700 hover:bg-slate-50"
-                            title="Reset Password"
-                          >
-                            <KeyRound className="w-3 h-3" />
-                            Reset Password
-                          </button>
+                          {u.lastLoginAt !== 'INVITED' && (
+                            <button
+                              type="button"
+                              onClick={() => setResetTarget(u)}
+                              className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium border border-slate-200 rounded text-slate-700 hover:bg-slate-50"
+                              title="Send Password Reset Email"
+                            >
+                              <KeyRound className="w-3 h-3" />
+                              Reset Link
+                            </button>
+                          )}
                           {!isSelf && (
                             <button
                               type="button"
@@ -584,7 +564,9 @@ export const UsersManagementView: React.FC<UsersManagementViewProps> = ({
               </div>
 
               <div className="sm:col-span-3">
-                <label className="block text-xs font-medium text-slate-700 mb-1">Username *</label>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Display Username Handle *
+                </label>
                 <input
                   type="text"
                   required
@@ -596,10 +578,11 @@ export const UsersManagementView: React.FC<UsersManagementViewProps> = ({
               </div>
               <div className="sm:col-span-3">
                 <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Email <span className="text-slate-400 font-normal">(optional contact)</span>
+                  Sign-In Email * <span className="text-slate-400 font-normal">(Google or Email)</span>
                 </label>
                 <input
                   type="email"
+                  required
                   value={form.email}
                   onChange={(e) => setForm({ ...form, email: e.target.value })}
                   placeholder="staff@agency.com"
@@ -607,42 +590,11 @@ export const UsersManagementView: React.FC<UsersManagementViewProps> = ({
                 />
               </div>
 
-              <div className="sm:col-span-3">
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  {editingUser ? 'New Password (leave blank to keep)' : 'Password *'}
-                </label>
-                <div className="relative">
-                  <input
-                    type={showPass ? 'text' : 'password'}
-                    required={!editingUser}
-                    minLength={editingUser && !form.password ? undefined : 6}
-                    value={form.password}
-                    onChange={(e) => setForm({ ...form, password: e.target.value })}
-                    placeholder={editingUser ? 'Optional password change' : 'Min 6 characters'}
-                    className="w-full px-3 py-2 pr-9 text-sm border border-slate-200 rounded-md"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPass((v) => !v)}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
-                    tabIndex={-1}
-                  >
-                    {showPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
-                </div>
-              </div>
-              <div className="sm:col-span-3">
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  {editingUser ? 'Confirm New Password' : 'Confirm Password *'}
-                </label>
-                <input
-                  type={showPass ? 'text' : 'password'}
-                  required={!editingUser || Boolean(form.password)}
-                  value={form.confirmPassword}
-                  onChange={(e) => setForm({ ...form, confirmPassword: e.target.value })}
-                  placeholder="Re-enter password"
-                  className="w-full px-3 py-2 text-sm border border-slate-200 rounded-md"
-                />
+              <div className="sm:col-span-6 bg-emerald-50/60 border border-emerald-200 rounded-md px-3.5 py-2.5 text-xs text-emerald-950">
+                No password is stored in the database. Tell this person to open the app and sign in with{' '}
+                <span className="font-semibold">{form.email || 'their email address'}</span> using{' '}
+                <span className="font-semibold">Continue with Google</span> (or Email/Password if enabled) — they will automatically see an{' '}
+                <span className="font-semibold">Accept &amp; Join</span> button for <span className="font-semibold">{tenant.name}</span>.
               </div>
             </div>
 
@@ -799,7 +751,7 @@ export const UsersManagementView: React.FC<UsersManagementViewProps> = ({
           >
             <div className="flex items-center justify-between pb-3 border-b border-slate-200">
               <h3 className="text-base font-bold text-slate-950 font-display">
-                Reset Password — <span className="font-mono-nums">{resetTarget.username}</span>
+                Send Password Reset Email — <span className="font-mono-nums">{resetTarget.username}</span>
               </h3>
               <button
                 type="button"
@@ -810,41 +762,10 @@ export const UsersManagementView: React.FC<UsersManagementViewProps> = ({
               </button>
             </div>
 
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">New Password</label>
-              <div className="relative">
-                <input
-                  type={showResetPass ? 'text' : 'password'}
-                  required
-                  minLength={6}
-                  value={resetPass}
-                  onChange={(e) => setResetPass(e.target.value)}
-                  placeholder="Min 6 characters"
-                  className="w-full px-3 py-2 pr-9 text-sm border border-slate-200 rounded-md"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowResetPass((v) => !v)}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
-                  tabIndex={-1}
-                >
-                  {showResetPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                </button>
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">Confirm New Password</label>
-              <input
-                type={showResetPass ? 'text' : 'password'}
-                required
-                minLength={6}
-                value={resetConfirmPass}
-                onChange={(e) => setResetConfirmPass(e.target.value)}
-                placeholder="Re-enter password"
-                className="w-full px-3 py-2 text-sm border border-slate-200 rounded-md"
-              />
-            </div>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              Send a secure password reset link to <span className="font-semibold text-slate-900">{resetTarget.email}</span> via Firebase Authentication.
+              Users who sign in with Google can update their password in their Google account.
+            </p>
 
             <div className="flex items-center justify-end gap-3 pt-2">
               <button
@@ -859,7 +780,7 @@ export const UsersManagementView: React.FC<UsersManagementViewProps> = ({
                 disabled={resetting}
                 className="px-4 py-2 text-xs font-medium bg-emerald-800 text-white rounded-md hover:bg-emerald-900 disabled:opacity-50"
               >
-                {resetting ? 'Updating...' : 'Update Password'}
+                {resetting ? 'Sending...' : 'Send Reset Link'}
               </button>
             </div>
           </form>

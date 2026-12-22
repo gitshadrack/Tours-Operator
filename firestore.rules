@@ -1,882 +1,628 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Pillar 4.1: Global Safety Net — default deny catch-all
-    match /{document=**} {
-      allow read, write: if false;
-    }
+    // Tours & Travels Multi-Tenant ERP Security Rules
+    // Strict tenant isolation, Google verified email enforcement, RBAC, and schema validation.
 
-    // Pillar 3: Reusable Hardened Primitives
-    function isValidId(id) {
-      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
-    }
-
-    function incoming() {
-      return request.resource.data;
-    }
-
-    function existing() {
-      return resource.data;
-    }
-
+    // --- Core Auth & Identity Helpers ---
     function isSignedIn() {
       return request.auth != null;
     }
 
     function isVerified() {
-      return isSignedIn() && request.auth.token.email_verified == true;
+      return isSignedIn()
+        && request.auth.token.email is string
+        && request.auth.token.email_verified == true;
+    }
+
+    function userEmail() {
+      return request.auth.token.email.lower();
     }
 
     function isSuperAdmin() {
-      return isVerified() && request.auth.token.email == 'njerishadrack@gmail.com';
+      return isVerified() && userEmail() == 'njerishadrack@gmail.com';
     }
 
-    function isTenantMember(tenantId) {
-      return isVerified() && exists(/databases/$(database)/documents/tenants/$(tenantId)/members/$(request.auth.uid));
+    function memberPath(tenantId) {
+      return /databases/$(database)/documents/tenants/$(tenantId)/members/$(request.auth.uid);
     }
 
-    function getTenantRole(tenantId) {
-      return get(/databases/$(database)/documents/tenants/$(tenantId)/members/$(request.auth.uid)).data.role;
+    function isMember(tenantId) {
+      return isVerified()
+        && exists(memberPath(tenantId))
+        && get(memberPath(tenantId)).data.isActive == true;
     }
 
-    function isTenantDirector(tenantId) {
-      return isTenantMember(tenantId) && getTenantRole(tenantId) in ['owner', 'director'];
+    function memberData(tenantId) {
+      return get(memberPath(tenantId)).data;
     }
 
-    // Pillar 2: Validation Blueprints
-    function isValidTenant(data) {
-      return data.keys().hasAll([
-          'id', 'name', 'legalName', 'poBoxAddress', 'voucherAddress', 'phone', 'email',
-          'taxPin', 'defaultClause', 'businessUnits', 'currency', 'plan', 'subscriptionStatus',
-          'billingCycle', 'monthlyDocLimit', 'trialEndsAt', 'currentPeriodEnd',
-          'ownerUid', 'ownerEmail', 'createdAt', 'updatedAt'
-        ]) &&
-        data.keys().hasOnly([
-          'id', 'name', 'legalName', 'poBoxAddress', 'voucherAddress', 'phone', 'email',
-          'taxPin', 'defaultClause', 'businessUnits', 'currency', 'plan', 'subscriptionStatus',
-          'billingCycle', 'monthlyDocLimit', 'trialEndsAt', 'currentPeriodEnd',
-          'ownerUid', 'ownerEmail', 'createdAt', 'updatedAt'
-        ]) &&
-        isValidId(data.id) &&
-        data.name is string && data.name.size() >= 1 && data.name.size() <= 140 &&
-        data.legalName is string && data.legalName.size() >= 1 && data.legalName.size() <= 160 &&
-        data.poBoxAddress is string && data.poBoxAddress.size() <= 240 &&
-        data.voucherAddress is string && data.voucherAddress.size() <= 240 &&
-        data.phone is string && data.phone.size() <= 100 &&
-        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
-        data.taxPin is string && data.taxPin.size() <= 60 &&
-        data.defaultClause is string && data.defaultClause.size() <= 240 &&
-        data.businessUnits is list && data.businessUnits.size() >= 1 && data.businessUnits.size() <= 15 &&
-        data.businessUnits[0] is map &&
-        data.currency in ['USD', 'KES', 'EUR'] &&
-        data.plan in ['starter', 'growth', 'enterprise'] &&
-        data.subscriptionStatus in ['trialing', 'active', 'past_due', 'cancelled'] &&
-        data.billingCycle in ['monthly', 'annual'] &&
-        (data.monthlyDocLimit is int || data.monthlyDocLimit is float) && data.monthlyDocLimit >= 1 &&
-        data.trialEndsAt is string && data.trialEndsAt.size() <= 40 &&
-        data.currentPeriodEnd is string && data.currentPeriodEnd.size() <= 40 &&
-        isValidId(data.ownerUid) &&
-        data.ownerEmail is string && data.ownerEmail.size() >= 3 && data.ownerEmail.size() <= 160 &&
-        data.createdAt is timestamp &&
-        data.updatedAt is timestamp;
+    function memberRole(tenantId) {
+      return memberData(tenantId).role;
     }
 
-    function isValidMember(data) {
-      return data.keys().hasAll(['uid', 'tenantId', 'email', 'displayName', 'role', 'inviteId', 'createdAt']) &&
-        data.keys().hasOnly(['uid', 'tenantId', 'email', 'displayName', 'role', 'inviteId', 'createdAt']) &&
-        isValidId(data.uid) &&
-        isValidId(data.tenantId) &&
-        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
-        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
-        data.role in ['owner', 'director', 'operator', 'accountant'] &&
-        data.inviteId is string && data.inviteId.size() <= 128 &&
-        data.createdAt is timestamp;
+    function isStaff(tenantId) {
+      return isSuperAdmin()
+        || (isMember(tenantId) && memberRole(tenantId) in ['admin', 'reservations', 'accounts', 'driver_guide', 'custom']);
     }
 
-    function isValidInvite(data) {
-      return data.keys().hasAll(['inviteId', 'tenantId', 'tenantName', 'email', 'role', 'invitedBy', 'status', 'createdAt']) &&
-        data.keys().hasOnly(['inviteId', 'tenantId', 'tenantName', 'email', 'role', 'invitedBy', 'status', 'createdAt']) &&
-        isValidId(data.inviteId) &&
-        isValidId(data.tenantId) &&
-        data.tenantName is string && data.tenantName.size() >= 1 && data.tenantName.size() <= 140 &&
-        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
-        data.role in ['director', 'operator', 'accountant'] &&
-        isValidId(data.invitedBy) &&
-        data.status in ['pending', 'accepted'] &&
-        data.createdAt is timestamp;
+    function isTenantAdmin(tenantId) {
+      return isSuperAdmin()
+        || (isMember(tenantId) && memberRole(tenantId) == 'admin');
     }
 
-    function isValidSupplierRates(rates) {
-      return rates is map &&
-        rates.keys().hasOnly([
-          'singleRate', 'twinRate', 'doubleRate', 'tripleRate',
-          'defaultMealPlan', 'defaultBillingMode', 'paymentTermsDays'
-        ]) &&
-        (!('singleRate' in rates) || ((rates.singleRate is int || rates.singleRate is float) && rates.singleRate >= 0)) &&
-        (!('twinRate' in rates) || ((rates.twinRate is int || rates.twinRate is float) && rates.twinRate >= 0)) &&
-        (!('doubleRate' in rates) || ((rates.doubleRate is int || rates.doubleRate is float) && rates.doubleRate >= 0)) &&
-        (!('tripleRate' in rates) || ((rates.tripleRate is int || rates.tripleRate is float) && rates.tripleRate >= 0)) &&
-        (!('defaultMealPlan' in rates) || rates.defaultMealPlan in ['BB', 'HB', 'FB', 'AI', 'NONE']) &&
-        (!('defaultBillingMode' in rates) || rates.defaultBillingMode in ['charge_company', 'client_direct']) &&
-        (!('paymentTermsDays' in rates) || ((rates.paymentTermsDays is int || rates.paymentTermsDays is float) && rates.paymentTermsDays >= 0));
+    function isFinanceRole(tenantId) {
+      return isSuperAdmin()
+        || (isMember(tenantId) && memberRole(tenantId) in ['admin', 'accounts']);
     }
 
-    function isValidContact(data) {
-      return data.keys().hasAll([
-          'tenantId', 'type', 'category', 'name', 'email', 'phone', 'address',
-          'taxPin', 'currency', 'openingBalance', 'creditLimit', 'notes',
-          'createdBy', 'createdAt', 'updatedAt'
-        ]) &&
-        data.keys().hasOnly([
-          'tenantId', 'type', 'category', 'name', 'email', 'phone', 'address',
-          'taxPin', 'currency', 'openingBalance', 'creditLimit', 'notes',
-          'supplierRates', 'createdBy', 'createdAt', 'updatedAt'
-        ]) &&
-        isValidId(data.tenantId) &&
-        data.type in ['client', 'supplier'] &&
-        data.category is string && data.category.size() >= 1 && data.category.size() <= 60 &&
-        data.name is string && data.name.size() >= 1 && data.name.size() <= 160 &&
-        data.email is string && data.email.size() <= 160 &&
-        data.phone is string && data.phone.size() <= 80 &&
-        data.address is string && data.address.size() <= 400 &&
-        data.taxPin is string && data.taxPin.size() <= 60 &&
-        data.currency in ['USD', 'KES', 'EUR'] &&
-        (data.openingBalance is int || data.openingBalance is float) &&
-        (data.creditLimit is int || data.creditLimit is float) && data.creditLimit >= 0 &&
-        data.notes is string && data.notes.size() <= 600 &&
-        (!('supplierRates' in data) || isValidSupplierRates(data.supplierRates)) &&
-        isValidId(data.createdBy) &&
-        data.createdAt is timestamp &&
-        data.updatedAt is timestamp;
+    function isReservationsOrAdmin(tenantId) {
+      return isSuperAdmin()
+        || (isMember(tenantId) && memberRole(tenantId) in ['admin', 'reservations', 'custom']);
     }
 
-    function isValidDispatch(d) {
-      return d is map &&
-        d.keys().hasOnly([
-          'driverName', 'driverPhone', 'vehicleReg', 'vehicleType',
-          'pickupTime', 'dropoffTime', 'pickupLocation', 'dispatchStatus'
-        ]) &&
-        (!('driverName' in d) || (d.driverName is string && d.driverName.size() <= 120)) &&
-        (!('driverPhone' in d) || (d.driverPhone is string && d.driverPhone.size() <= 60)) &&
-        (!('vehicleReg' in d) || (d.vehicleReg is string && d.vehicleReg.size() <= 40)) &&
-        (!('vehicleType' in d) || (d.vehicleType is string && d.vehicleType.size() <= 80)) &&
-        (!('pickupTime' in d) || (d.pickupTime is string && d.pickupTime.size() <= 40)) &&
-        (!('dropoffTime' in d) || (d.dropoffTime is string && d.dropoffTime.size() <= 40)) &&
-        (!('pickupLocation' in d) || (d.pickupLocation is string && d.pickupLocation.size() <= 160)) &&
-        (!('dispatchStatus' in d) || d.dispatchStatus in ['Unassigned', 'Assigned', 'En Route', 'Completed']);
+    function isClientOf(tenantId, data) {
+      return isMember(tenantId)
+        && memberRole(tenantId) == 'client'
+        && (
+          ('contactId' in memberData(tenantId) && memberData(tenantId).contactId != '' && (
+            ('clientId' in data && data.clientId == memberData(tenantId).contactId)
+            || ('id' in data && data.id == memberData(tenantId).contactId)
+          ))
+          || ('customerEmail' in data && data.customerEmail == userEmail())
+          || ('clientEmail' in data && data.clientEmail == userEmail())
+        );
     }
 
-    function isValidBooking(data) {
-      return data.keys().hasAll([
-          'tenantId', 'branchCode', 'bookingRef', 'clientId', 'clientName', 'clientEmail',
-          'favourOf', 'adults', 'children', 'startDate', 'endDate', 'balanceDueDate',
-          'status', 'notes', 'createdBy', 'createdAt', 'updatedAt'
-        ]) &&
-        data.keys().hasOnly([
-          'tenantId', 'branchCode', 'bookingRef', 'clientId', 'clientName', 'clientEmail',
-          'favourOf', 'adults', 'children', 'startDate', 'endDate', 'balanceDueDate',
-          'status', 'notes', 'dispatch', 'amendmentHistory', 'cancellationFee', 'refundAmount',
-          'createdBy', 'createdAt', 'updatedAt'
-        ]) &&
-        isValidId(data.tenantId) &&
-        data.branchCode is string && data.branchCode.size() >= 1 && data.branchCode.size() <= 20 &&
-        data.bookingRef is string && data.bookingRef.size() >= 1 && data.bookingRef.size() <= 40 &&
-        data.bookingRef.matches('^[A-Za-z0-9_\\-]+$') &&
-        data.clientId is string && data.clientId.size() <= 128 &&
-        data.clientName is string && data.clientName.size() >= 1 && data.clientName.size() <= 160 &&
-        data.clientEmail is string && data.clientEmail.size() <= 160 &&
-        data.favourOf is string && data.favourOf.size() >= 1 && data.favourOf.size() <= 160 &&
-        (data.adults is int || data.adults is float) && data.adults >= 0 &&
-        (data.children is int || data.children is float) && data.children >= 0 &&
-        data.startDate is string && data.startDate.size() <= 20 &&
-        data.endDate is string && data.endDate.size() <= 20 &&
-        data.balanceDueDate is string && data.balanceDueDate.size() <= 20 &&
-        data.status in ['Inquiry', 'Confirmed', 'Amended', 'Cancelled', 'Completed'] &&
-        data.notes is string && data.notes.size() <= 1000 &&
-        (!('dispatch' in data) || isValidDispatch(data.dispatch)) &&
-        (!('amendmentHistory' in data) || (data.amendmentHistory is list && data.amendmentHistory.size() <= 15 && (data.amendmentHistory.size() == 0 || data.amendmentHistory[0] is map))) &&
-        (!('cancellationFee' in data) || ((data.cancellationFee is int || data.cancellationFee is float) && data.cancellationFee >= 0)) &&
-        (!('refundAmount' in data) || ((data.refundAmount is int || data.refundAmount is float) && data.refundAmount >= 0)) &&
-        isValidId(data.createdBy) &&
-        data.createdAt is timestamp &&
-        data.updatedAt is timestamp;
+    // --- Primitive Validators ---
+    function isValidCurrency(c) {
+      return c in ['USD', 'KES', 'EUR'];
     }
 
-    function isValidBookingRequest(data) {
-      return data.keys().hasAll([
-          'tenantId', 'bookingId', 'bookingRef', 'clientId', 'clientName', 'clientEmail',
-          'requestType', 'preferredDates', 'message', 'status', 'staffNotes',
-          'requestedByUid', 'createdAt', 'updatedAt'
-        ]) &&
-        data.keys().hasOnly([
-          'tenantId', 'bookingId', 'bookingRef', 'clientId', 'clientName', 'clientEmail',
-          'requestType', 'preferredDates', 'message', 'status', 'staffNotes',
-          'requestedByUid', 'resolvedByUid', 'createdAt', 'updatedAt'
-        ]) &&
-        isValidId(data.tenantId) &&
-        isValidId(data.bookingId) &&
-        data.bookingRef is string && data.bookingRef.size() >= 1 && data.bookingRef.size() <= 40 &&
-        data.clientId is string && data.clientId.size() <= 128 &&
-        data.clientName is string && data.clientName.size() >= 1 && data.clientName.size() <= 160 &&
-        data.clientEmail is string && data.clientEmail.size() >= 3 && data.clientEmail.size() <= 160 &&
-        data.requestType in ['amendment', 'cancellation'] &&
-        data.preferredDates is string && data.preferredDates.size() <= 120 &&
-        data.message is string && data.message.size() >= 1 && data.message.size() <= 800 &&
-        data.status in ['pending', 'approved', 'declined'] &&
-        data.staffNotes is string && data.staffNotes.size() <= 500 &&
-        isValidId(data.requestedByUid) &&
-        (!('resolvedByUid' in data) || isValidId(data.resolvedByUid)) &&
-        data.createdAt is timestamp &&
-        data.updatedAt is timestamp;
+    function isStrMax(d, k, maxLen) {
+      return (k in d) && d[k] is string && d[k].size() <= maxLen;
     }
 
-    function isValidAgencySnapshot(snap) {
-      return snap is map &&
-        snap.keys().hasAll(['name', 'legalName', 'address', 'phone', 'email']) &&
-        snap.keys().hasOnly(['name', 'legalName', 'address', 'phone', 'email']) &&
-        snap.name is string && snap.name.size() >= 1 && snap.name.size() <= 140 &&
-        snap.legalName is string && snap.legalName.size() >= 1 && snap.legalName.size() <= 160 &&
-        snap.address is string && snap.address.size() <= 240 &&
-        snap.phone is string && snap.phone.size() <= 100 &&
-        snap.email is string && snap.email.size() <= 160;
+    function isOptStrMax(d, k, maxLen) {
+      return !(k in d) || (d[k] is string && d[k].size() <= maxLen);
     }
 
-    function isValidInvoice(data) {
-      return data.keys().hasAll([
-          'tenantId', 'branchCode', 'invoiceType', 'bookingId', 'clientId', 'agencySnapshot',
-          'invoiceNo', 'issueDate', 'dueDate', 'lpoNo', 'customerName', 'customerEmail',
-          'customerAddress', 'serviceRenderedSummary', 'lineItems', 'totalDue', 'paidAmount',
-          'currency', 'status', 'portalToken', 'lastReminderSentAt', 'reminderCount',
-          'createdBy', 'createdAt', 'updatedAt'
-        ]) &&
-        data.keys().hasOnly([
-          'tenantId', 'branchCode', 'invoiceType', 'bookingId', 'clientId', 'agencySnapshot',
-          'invoiceNo', 'issueDate', 'dueDate', 'lpoNo', 'customerName', 'customerEmail',
-          'customerAddress', 'serviceRenderedSummary', 'lineItems', 'totalDue', 'paidAmount',
-          'currency', 'fxRateToBase', 'version', 'status', 'portalToken', 'lastReminderSentAt', 'reminderCount',
-          'createdBy', 'createdAt', 'updatedAt'
-        ]) &&
-        isValidId(data.tenantId) &&
-        data.branchCode is string && data.branchCode.size() >= 1 && data.branchCode.size() <= 20 &&
-        data.invoiceType in ['Advance', 'Proforma', 'Tax Invoice'] &&
-        data.bookingId is string && data.bookingId.size() <= 128 &&
-        data.clientId is string && data.clientId.size() <= 128 &&
-        isValidAgencySnapshot(data.agencySnapshot) &&
-        data.invoiceNo is string && data.invoiceNo.size() >= 1 && data.invoiceNo.size() <= 40 &&
-        data.invoiceNo.matches('^[A-Za-z0-9_\\-]+$') &&
-        data.issueDate is string && data.issueDate.size() >= 4 && data.issueDate.size() <= 20 &&
-        data.dueDate is string && data.dueDate.size() >= 4 && data.dueDate.size() <= 20 &&
-        data.lpoNo is string && data.lpoNo.size() <= 60 &&
-        data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 160 &&
-        data.customerEmail is string && data.customerEmail.size() >= 3 && data.customerEmail.size() <= 160 &&
-        data.customerAddress is string && data.customerAddress.size() <= 400 &&
-        data.serviceRenderedSummary is string && data.serviceRenderedSummary.size() <= 1000 &&
-        data.lineItems is list && data.lineItems.size() <= 25 &&
-        (data.lineItems.size() == 0 || data.lineItems[0] is map) &&
-        (data.totalDue is int || data.totalDue is float) && data.totalDue >= 0 &&
-        (data.paidAmount is int || data.paidAmount is float) && data.paidAmount >= 0 && data.paidAmount <= data.totalDue &&
-        data.currency in ['USD', 'KES', 'EUR'] &&
-        (!('fxRateToBase' in data) || ((data.fxRateToBase is int || data.fxRateToBase is float) && data.fxRateToBase > 0)) &&
-        (!('version' in data) || ((data.version is int || data.version is float) && data.version >= 1)) &&
-        data.status in ['pending', 'partial', 'paid', 'overdue', 'cancelled'] &&
-        data.portalToken is string && data.portalToken.size() >= 4 && data.portalToken.size() <= 80 &&
-        data.portalToken.matches('^[a-zA-Z0-9_\\-]+$') &&
-        data.lastReminderSentAt is string && data.lastReminderSentAt.size() <= 40 &&
-        (data.reminderCount is int || data.reminderCount is float) && data.reminderCount >= 0 &&
-        isValidId(data.createdBy) &&
-        data.createdAt is timestamp &&
-        data.updatedAt is timestamp;
+    function isOptNum(d, k) {
+      return !(k in d) || (d[k] is number && d[k] >= -1000000000 && d[k] <= 1000000000);
     }
 
-    function isValidVoucher(data) {
-      return data.keys().hasAll([
-          'tenantId', 'branchCode', 'bookingId', 'supplierId', 'voucherNo', 'toRecipient',
-          'unit', 'ats', 'favourOf', 'datesLabel', 'actionType', 'dateRequiredIn',
-          'dateRequiredOut', 'nights', 'amendedFromIn', 'amendedFromOut',
-          'twinWb', 'singleWb', 'doubleWb', 'tripleWb', 'amendedTwinWb', 'amendedSingleWb',
-          'amendedDoubleWb', 'amendedTripleWb', 'chargeAloha', 'extrasDirectCash',
-          'mealPlan', 'specialRequirementsFlag', 'specialRequirements', 'requestStatus',
-          'signedBy', 'company', 'confirmationDate', 'copyEdition', 'linkedInvoiceId',
-          'createdBy', 'createdAt', 'updatedAt'
-        ]) &&
-        data.keys().hasOnly([
-          'tenantId', 'branchCode', 'bookingId', 'supplierId', 'voucherNo', 'toRecipient',
-          'unit', 'ats', 'favourOf', 'datesLabel', 'actionType', 'dateRequiredIn',
-          'dateRequiredOut', 'nights', 'amendedFromIn', 'amendedFromOut',
-          'twinWb', 'singleWb', 'doubleWb', 'tripleWb', 'amendedTwinWb', 'amendedSingleWb',
-          'amendedDoubleWb', 'amendedTripleWb', 'chargeAloha', 'extrasDirectCash', 'customBillingClause',
-          'mealPlan', 'specialRequirementsFlag', 'specialRequirements', 'requestStatus',
-          'confirmationRef', 'followUpDate', 'supplierCost', 'supplierCurrency', 'supplierPaidAmount',
-          'fxRateToBase', 'version', 'amendmentHistory',
-          'signedBy', 'company', 'confirmationDate', 'copyEdition', 'linkedInvoiceId',
-          'createdBy', 'createdAt', 'updatedAt'
-        ]) &&
-        isValidId(data.tenantId) &&
-        data.branchCode is string && data.branchCode.size() >= 1 && data.branchCode.size() <= 20 &&
-        data.bookingId is string && data.bookingId.size() <= 128 &&
-        data.supplierId is string && data.supplierId.size() <= 128 &&
-        data.voucherNo is string && data.voucherNo.size() >= 1 && data.voucherNo.size() <= 40 &&
-        data.voucherNo.matches('^[A-Za-z0-9_\\-]+$') &&
-        data.toRecipient is string && data.toRecipient.size() >= 1 && data.toRecipient.size() <= 240 &&
-        data.unit is string && data.unit.size() <= 120 &&
-        data.ats is string && data.ats.size() <= 120 &&
-        data.favourOf is string && data.favourOf.size() >= 1 && data.favourOf.size() <= 160 &&
-        data.datesLabel is string && data.datesLabel.size() <= 100 &&
-        data.actionType in ['RESERVE', 'AMEND', 'CANCEL'] &&
-        data.dateRequiredIn is string && data.dateRequiredIn.size() <= 20 &&
-        data.dateRequiredOut is string && data.dateRequiredOut.size() <= 20 &&
-        (data.nights is int || data.nights is float) && data.nights >= 0 &&
-        data.amendedFromIn is string && data.amendedFromIn.size() <= 20 &&
-        data.amendedFromOut is string && data.amendedFromOut.size() <= 20 &&
-        data.twinWb is string && data.twinWb.size() <= 60 &&
-        data.singleWb is string && data.singleWb.size() <= 60 &&
-        data.doubleWb is string && data.doubleWb.size() <= 60 &&
-        data.tripleWb is string && data.tripleWb.size() <= 60 &&
-        data.amendedTwinWb is string && data.amendedTwinWb.size() <= 60 &&
-        data.amendedSingleWb is string && data.amendedSingleWb.size() <= 60 &&
-        data.amendedDoubleWb is string && data.amendedDoubleWb.size() <= 60 &&
-        data.amendedTripleWb is string && data.amendedTripleWb.size() <= 60 &&
-        data.chargeAloha is bool &&
-        data.extrasDirectCash is bool &&
-        (!('customBillingClause' in data) || (data.customBillingClause is string && data.customBillingClause.size() <= 240)) &&
-        data.mealPlan in ['BB', 'HB', 'FB', 'AI', 'NONE'] &&
-        data.specialRequirementsFlag is bool &&
-        data.specialRequirements is string && data.specialRequirements.size() <= 800 &&
-        data.requestStatus in ['CONFIRMED', 'CANCELLED', 'WAITLISTED', 'PENDING', 'AMENDED'] &&
-        (!('confirmationRef' in data) || (data.confirmationRef is string && data.confirmationRef.size() <= 80)) &&
-        (!('followUpDate' in data) || (data.followUpDate is string && data.followUpDate.size() <= 20)) &&
-        (!('supplierCost' in data) || ((data.supplierCost is int || data.supplierCost is float) && data.supplierCost >= 0)) &&
-        (!('supplierCurrency' in data) || data.supplierCurrency in ['USD', 'KES', 'EUR']) &&
-        (!('supplierPaidAmount' in data) || ((data.supplierPaidAmount is int || data.supplierPaidAmount is float) && data.supplierPaidAmount >= 0)) &&
-        (!('fxRateToBase' in data) || ((data.fxRateToBase is int || data.fxRateToBase is float) && data.fxRateToBase > 0)) &&
-        (!('version' in data) || ((data.version is int || data.version is float) && data.version >= 1)) &&
-        (!('amendmentHistory' in data) || (data.amendmentHistory is list && data.amendmentHistory.size() <= 15 && (data.amendmentHistory.size() == 0 || data.amendmentHistory[0] is map))) &&
-        data.signedBy is string && data.signedBy.size() <= 120 &&
-        data.company is string && data.company.size() <= 120 &&
-        data.confirmationDate is string && data.confirmationDate.size() <= 20 &&
-        data.copyEdition in ['WHITE', 'BLUE', 'YELLOW'] &&
-        data.linkedInvoiceId is string && data.linkedInvoiceId.size() <= 128 &&
-        isValidId(data.createdBy) &&
-        data.createdAt is timestamp &&
-        data.updatedAt is timestamp;
+    function isOptNonNegNum(d, k) {
+      return !(k in d) || (d[k] is number && d[k] >= 0 && d[k] <= 1000000000);
     }
 
-    function isValidPayment(data) {
-      return data.keys().hasAll([
-          'tenantId', 'invoiceId', 'invoiceNo', 'customerEmail', 'customerName', 'amount',
-          'method', 'reference', 'status', 'paidByUid', 'createdAt'
-        ]) &&
-        data.keys().hasOnly([
-          'tenantId', 'invoiceId', 'invoiceNo', 'customerEmail', 'customerName', 'amount',
-          'currency', 'fxRateToBase', 'paymentDate', 'receiptNo', 'reconciled', 'allocations',
-          'method', 'reference', 'status', 'paidByUid', 'createdAt'
-        ]) &&
-        isValidId(data.tenantId) &&
-        isValidId(data.invoiceId) &&
-        data.invoiceNo is string && data.invoiceNo.size() >= 1 && data.invoiceNo.size() <= 40 &&
-        data.customerEmail is string && data.customerEmail.size() >= 3 && data.customerEmail.size() <= 160 &&
-        data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 160 &&
-        (data.amount is int || data.amount is float) && data.amount > 0 &&
-        (!('currency' in data) || data.currency in ['USD', 'KES', 'EUR']) &&
-        (!('fxRateToBase' in data) || ((data.fxRateToBase is int || data.fxRateToBase is float) && data.fxRateToBase > 0)) &&
-        (!('paymentDate' in data) || (data.paymentDate is string && data.paymentDate.size() <= 20)) &&
-        (!('receiptNo' in data) || (data.receiptNo is string && data.receiptNo.size() <= 60)) &&
-        (!('reconciled' in data) || data.reconciled is bool) &&
-        (!('allocations' in data) || (data.allocations is list && data.allocations.size() <= 10 && (data.allocations.size() == 0 || data.allocations[0] is map))) &&
-        data.method in ['card', 'mpesa', 'bank_transfer', 'cash'] &&
-        data.reference is string && data.reference.size() >= 1 && data.reference.size() <= 120 &&
-        data.status in ['completed', 'pending', 'failed'] &&
-        isValidId(data.paidByUid) &&
-        data.createdAt is timestamp;
+    function isOptBool(d, k) {
+      return !(k in d) || d[k] is bool;
     }
 
-    function isValidTripExpense(data) {
-      return data.keys().hasAll([
-          'tenantId', 'bookingId', 'bookingRef', 'supplierId', 'supplierName', 'voucherId',
-          'category', 'description', 'currency', 'amount', 'fxRateToBase', 'expenseDate',
-          'paymentStatus', 'reference', 'createdBy', 'createdAt', 'updatedAt'
-        ]) &&
-        data.keys().hasOnly([
-          'tenantId', 'bookingId', 'bookingRef', 'supplierId', 'supplierName', 'voucherId',
-          'category', 'description', 'currency', 'amount', 'fxRateToBase', 'expenseDate',
-          'paymentStatus', 'reference', 'createdBy', 'createdAt', 'updatedAt'
-        ]) &&
-        isValidId(data.tenantId) &&
-        isValidId(data.bookingId) &&
-        data.bookingRef is string && data.bookingRef.size() <= 40 &&
-        data.supplierId is string && data.supplierId.size() <= 128 &&
-        data.supplierName is string && data.supplierName.size() <= 160 &&
-        data.voucherId is string && data.voucherId.size() <= 128 &&
-        data.category in ['Accommodation', 'Transport / Fuel', 'Park Fees', 'Guide / Driver', 'Flights / Transfers', 'Misc'] &&
-        data.description is string && data.description.size() >= 1 && data.description.size() <= 240 &&
-        data.currency in ['USD', 'KES', 'EUR'] &&
-        (data.amount is int || data.amount is float) && data.amount >= 0 &&
-        (data.fxRateToBase is int || data.fxRateToBase is float) && data.fxRateToBase > 0 &&
-        data.expenseDate is string && data.expenseDate.size() <= 20 &&
-        data.paymentStatus in ['unpaid', 'paid'] &&
-        data.reference is string && data.reference.size() <= 80 &&
-        isValidId(data.createdBy) &&
-        data.createdAt is timestamp &&
-        data.updatedAt is timestamp;
+    function isValidLogoUrl(url) {
+      return url is string
+        && url.size() <= 360000
+        && (
+          url == ''
+          || url.matches('^https?://.*')
+          || url.matches('^/[^/].*')
+          || url.matches('^data:image/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$')
+        );
     }
 
-    function isValidLedgerAdjustment(data) {
-      return data.keys().hasAll([
-          'tenantId', 'contactId', 'contactName', 'contactType', 'bookingId', 'invoiceId',
-          'adjustmentType', 'reference', 'currency', 'amount', 'fxRateToBase', 'issueDate',
-          'reason', 'reconciled', 'createdBy', 'createdAt'
-        ]) &&
-        data.keys().hasOnly([
-          'tenantId', 'contactId', 'contactName', 'contactType', 'bookingId', 'invoiceId',
-          'adjustmentType', 'reference', 'currency', 'amount', 'fxRateToBase', 'issueDate',
-          'reason', 'reconciled', 'createdBy', 'createdAt'
-        ]) &&
-        isValidId(data.tenantId) &&
-        data.contactId is string && data.contactId.size() <= 128 &&
-        data.contactName is string && data.contactName.size() >= 1 && data.contactName.size() <= 160 &&
-        data.contactType in ['client', 'supplier'] &&
-        data.bookingId is string && data.bookingId.size() <= 128 &&
-        data.invoiceId is string && data.invoiceId.size() <= 128 &&
-        data.adjustmentType in ['credit_note', 'refund', 'amendment_fee', 'cancellation_fee', 'supplier_settlement'] &&
-        data.reference is string && data.reference.size() >= 1 && data.reference.size() <= 60 &&
-        data.currency in ['USD', 'KES', 'EUR'] &&
-        (data.amount is int || data.amount is float) && data.amount > 0 &&
-        (data.fxRateToBase is int || data.fxRateToBase is float) && data.fxRateToBase > 0 &&
-        data.issueDate is string && data.issueDate.size() <= 20 &&
-        data.reason is string && data.reason.size() <= 400 &&
-        data.reconciled is bool &&
-        isValidId(data.createdBy) &&
-        data.createdAt is timestamp;
+    // --- Domain Validators ---
+    function isValidPlatformSettings(d) {
+      return isStrMax(d, 'appName', 160)
+        && isValidCurrency(d.defaultCurrency)
+        && d.gracePeriodDays is number && d.gracePeriodDays >= 0 && d.gracePeriodDays <= 365
+        && (!( 'logoUrl' in d) || isValidLogoUrl(d.logoUrl))
+        && isOptStrMax(d, 'supportEmail', 160)
+        && isOptStrMax(d, 'supportPhone', 80)
+        && isOptStrMax(d, 'paymentInstructions', 2000);
     }
 
-    function isValidEmailLog(data) {
-      return data.keys().hasAll([
-          'tenantId', 'invoiceId', 'invoiceNo', 'recipientEmail', 'subject',
-          'bodyPreview', 'deliveryMode', 'sentByUid', 'createdAt'
-        ]) &&
-        data.keys().hasOnly([
-          'tenantId', 'invoiceId', 'invoiceNo', 'recipientEmail', 'subject',
-          'bodyPreview', 'deliveryMode', 'sentByUid', 'createdAt'
-        ]) &&
-        isValidId(data.tenantId) &&
-        isValidId(data.invoiceId) &&
-        data.invoiceNo is string && data.invoiceNo.size() >= 1 && data.invoiceNo.size() <= 40 &&
-        data.recipientEmail is string && data.recipientEmail.size() >= 3 && data.recipientEmail.size() <= 160 &&
-        data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 240 &&
-        data.bodyPreview is string && data.bodyPreview.size() >= 1 && data.bodyPreview.size() <= 2000 &&
-        data.deliveryMode in ['smtp_sent', 'outbox_queued', 'failed'] &&
-        isValidId(data.sentByUid) &&
-        data.createdAt is timestamp;
+    function isValidPackage(d) {
+      return isStrMax(d, 'id', 80)
+        && isStrMax(d, 'name', 120)
+        && d.price is number && d.price >= 0 && d.price <= 100000000
+        && isValidCurrency(d.currency)
+        && d.interval in ['Monthly', 'Quarterly', 'Yearly', 'Lifetime']
+        && d.isActive is bool
+        && isOptStrMax(d, 'description', 1000)
+        && isOptNonNegNum(d, 'trialDays')
+        && isOptNonNegNum(d, 'maxBusinessUnits')
+        && isOptNonNegNum(d, 'maxUsers')
+        && isOptNonNegNum(d, 'maxMonthlyDocs')
+        && isOptBool(d, 'isPopular')
+        && isOptNonNegNum(d, 'sortOrder');
     }
 
-    function isValidSubscriptionInvoice(data) {
-      return data.keys().hasAll([
-          'tenantId', 'plan', 'billingCycle', 'amount', 'currency',
-          'method', 'reference', 'status', 'paidByUid', 'createdAt'
-        ]) &&
-        data.keys().hasOnly([
-          'tenantId', 'plan', 'billingCycle', 'amount', 'currency',
-          'method', 'reference', 'status', 'paidByUid', 'createdAt'
-        ]) &&
-        isValidId(data.tenantId) &&
-        data.plan in ['starter', 'growth', 'enterprise'] &&
-        data.billingCycle in ['monthly', 'annual'] &&
-        (data.amount is int || data.amount is float) && data.amount >= 0 &&
-        data.currency == 'USD' &&
-        data.method in ['card', 'mpesa', 'bank_transfer'] &&
-        data.reference is string && data.reference.size() >= 1 && data.reference.size() <= 120 &&
-        data.status in ['paid', 'trialing'] &&
-        isValidId(data.paidByUid) &&
-        data.createdAt is timestamp;
+    function isValidSubscriptionTx(d) {
+      return isStrMax(d, 'id', 80)
+        && isStrMax(d, 'tenantId', 80)
+        && isStrMax(d, 'packageId', 80)
+        && d.status in ['Approved', 'Waiting', 'Declined', 'Expired']
+        && d.paidVia in ['Bank Transfer', 'M-Pesa', 'Card', 'Manual/Admin']
+        && d.amountPaid is number && d.amountPaid >= 0 && d.amountPaid <= 100000000
+        && isValidCurrency(d.currency)
+        && isOptStrMax(d, 'businessName', 160)
+        && isOptStrMax(d, 'packageName', 120)
+        && isOptStrMax(d, 'notes', 1000)
+        && isOptStrMax(d, 'paymentTransactionRef', 120);
     }
 
-    // Collection Group Rules for Multi-Tenant Discovery & Customer Portal
-    match /{path=**}/members/{memberUid} {
-      allow list: if isVerified() && resource.data.uid == request.auth.uid;
+    function isValidTenant(d, tenantId) {
+      return d.id == tenantId
+        && isStrMax(d, 'name', 160) && d.name.size() >= 1
+        && isValidCurrency(d.currency)
+        && d.isActive is bool
+        && d.subscriptionStatus in ['Active', 'Trial', 'Expired', 'Waiting Approval', 'Inactive']
+        && isStrMax(d, 'ownerUid', 128)
+        && isStrMax(d, 'ownerEmail', 160)
+        && (!('logoUrl' in d) || isValidLogoUrl(d.logoUrl))
+        && isOptStrMax(d, 'legalName', 200)
+        && isOptStrMax(d, 'poBoxAddress', 400)
+        && isOptStrMax(d, 'voucherAddress', 400)
+        && isOptStrMax(d, 'phone', 80)
+        && isOptStrMax(d, 'email', 160)
+        && isOptStrMax(d, 'taxPin', 80)
+        && isOptStrMax(d, 'defaultClause', 1500)
+        && (!('businessUnits' in d) || (d.businessUnits is list && d.businessUnits.size() <= 30));
     }
 
-    match /{path=**}/invoices/{invoiceId} {
-      allow list: if isVerified() && resource.data.customerEmail == request.auth.token.email;
+    function tenantBillingUnchanged() {
+      return request.resource.data.ownerUid == resource.data.ownerUid
+        && request.resource.data.isActive == resource.data.isActive
+        && request.resource.data.packageId == resource.data.packageId
+        && request.resource.data.packageName == resource.data.packageName
+        && request.resource.data.maxBusinessUnits == resource.data.maxBusinessUnits
+        && request.resource.data.maxUsers == resource.data.maxUsers
+        && request.resource.data.monthlyDocLimit == resource.data.monthlyDocLimit
+        && request.resource.data.enabledModules == resource.data.enabledModules
+        && request.resource.data.trialEndsAt == resource.data.trialEndsAt
+        && request.resource.data.currentPeriodEnd == resource.data.currentPeriodEnd
+        && (
+          request.resource.data.subscriptionStatus == resource.data.subscriptionStatus
+          || request.resource.data.subscriptionStatus == 'Waiting Approval'
+        );
+    }
+
+    function isValidMember(d, tenantId, memberId) {
+      return d.id == memberId
+        && d.uid == memberId
+        && d.tenantId == tenantId
+        && isStrMax(d, 'email', 160)
+        && isStrMax(d, 'username', 80)
+        && d.role in ['superadmin', 'admin', 'reservations', 'accounts', 'driver_guide', 'client', 'custom']
+        && d.isActive is bool
+        && isOptStrMax(d, 'displayName', 160)
+        && isOptStrMax(d, 'firstName', 100)
+        && isOptStrMax(d, 'lastName', 100)
+        && isOptStrMax(d, 'customRoleName', 80)
+        && isOptStrMax(d, 'defaultUnitCode', 20)
+        && isOptStrMax(d, 'contactId', 100)
+        && (!('permissions' in d) || (d.permissions is list && d.permissions.size() <= 20))
+        && (!('allowedUnitCodes' in d) || (d.allowedUnitCodes is list && d.allowedUnitCodes.size() <= 30));
+    }
+
+    function isValidInvite(d, tenantId, inviteId) {
+      return d.id == inviteId
+        && d.tenantId == tenantId
+        && isStrMax(d, 'email', 160) && d.email.size() >= 3
+        && d.role in ['admin', 'reservations', 'accounts', 'driver_guide', 'client', 'custom']
+        && d.status in ['pending', 'accepted', 'revoked']
+        && isOptStrMax(d, 'tenantName', 160)
+        && isOptStrMax(d, 'username', 80)
+        && isOptStrMax(d, 'displayName', 160)
+        && isOptStrMax(d, 'customRoleName', 80)
+        && (!('permissions' in d) || (d.permissions is list && d.permissions.size() <= 20))
+        && (!('allowedUnitCodes' in d) || (d.allowedUnitCodes is list && d.allowedUnitCodes.size() <= 30));
+    }
+
+    function isValidContact(d, tenantId) {
+      return d.tenantId == tenantId
+        && d.type in ['client', 'supplier']
+        && isStrMax(d, 'name', 160) && d.name.size() >= 1
+        && isValidCurrency(d.currency)
+        && isOptStrMax(d, 'category', 80)
+        && isOptStrMax(d, 'email', 160)
+        && isOptStrMax(d, 'phone', 80)
+        && isOptStrMax(d, 'address', 400)
+        && isOptStrMax(d, 'taxPin', 80)
+        && isOptStrMax(d, 'notes', 1500)
+        && isOptNum(d, 'openingBalance')
+        && isOptNonNegNum(d, 'creditLimit');
+    }
+
+    function isValidBooking(d, tenantId) {
+      return d.tenantId == tenantId
+        && isStrMax(d, 'bookingRef', 60) && d.bookingRef.size() >= 1
+        && isStrMax(d, 'clientName', 160)
+        && d.status in ['Inquiry', 'Confirmed', 'Amended', 'Cancelled', 'Completed']
+        && isOptStrMax(d, 'branchCode', 20)
+        && isOptStrMax(d, 'favourOf', 240)
+        && isOptStrMax(d, 'notes', 2000)
+        && isOptNonNegNum(d, 'adults')
+        && isOptNonNegNum(d, 'children')
+        && isOptNonNegNum(d, 'cancellationFee')
+        && isOptNonNegNum(d, 'refundAmount');
+    }
+
+    function isValidBookingRequest(d, tenantId) {
+      return d.tenantId == tenantId
+        && isStrMax(d, 'bookingId', 100)
+        && d.requestType in ['amendment', 'cancellation']
+        && d.status in ['pending', 'approved', 'declined']
+        && isStrMax(d, 'requestedByUid', 128)
+        && isOptStrMax(d, 'preferredDates', 120)
+        && isOptStrMax(d, 'message', 1500)
+        && isOptStrMax(d, 'staffNotes', 1500);
+    }
+
+    function isValidLpo(d, tenantId) {
+      return d.tenantId == tenantId
+        && isStrMax(d, 'lpoNo', 60) && d.lpoNo.size() >= 1
+        && d.category in ['supplier_po', 'client_lpo']
+        && d.status in ['Draft', 'Pending Approval', 'Approved', 'Issued', 'Fulfilled', 'Cancelled']
+        && isValidCurrency(d.currency)
+        && d.totalAmount is number && d.totalAmount >= 0 && d.totalAmount <= 1000000000
+        && isOptNonNegNum(d, 'subtotal')
+        && isOptNonNegNum(d, 'taxTotal')
+        && isOptStrMax(d, 'notes', 2000)
+        && isOptStrMax(d, 'termsAndConditions', 2000)
+        && (!('lineItems' in d) || (d.lineItems is list && d.lineItems.size() <= 50));
+    }
+
+    function isValidInvoice(d, tenantId) {
+      return d.tenantId == tenantId
+        && isStrMax(d, 'invoiceNo', 60) && d.invoiceNo.size() >= 1
+        && isStrMax(d, 'customerName', 160)
+        && isValidCurrency(d.currency)
+        && d.status in ['pending', 'partial', 'paid', 'overdue', 'cancelled']
+        && d.totalDue is number && d.totalDue >= 0 && d.totalDue <= 1000000000
+        && d.paidAmount is number && d.paidAmount >= 0 && d.paidAmount <= 1000000000
+        && isOptBool(d, 'taxEnabled')
+        && isOptNonNegNum(d, 'taxRate')
+        && isOptNonNegNum(d, 'subtotal')
+        && isOptNonNegNum(d, 'taxAmount')
+        && isOptStrMax(d, 'lpoNo', 80)
+        && isOptStrMax(d, 'customerEmail', 160)
+        && isOptStrMax(d, 'customerAddress', 400)
+        && isOptStrMax(d, 'serviceRenderedSummary', 1500)
+        && (!('lineItems' in d) || (d.lineItems is list && d.lineItems.size() <= 50));
+    }
+
+    function isValidVoucher(d, tenantId) {
+      return d.tenantId == tenantId
+        && isStrMax(d, 'voucherNo', 60) && d.voucherNo.size() >= 1
+        && d.actionType in ['RESERVE', 'AMEND', 'CANCEL']
+        && d.requestStatus in ['CONFIRMED', 'CANCELLED', 'WAITLISTED', 'PENDING', 'AMENDED']
+        && isOptStrMax(d, 'favourOf', 240)
+        && isOptStrMax(d, 'toRecipient', 200)
+        && isOptStrMax(d, 'specialRequirements', 1200)
+        && isOptStrMax(d, 'customBillingClause', 1200)
+        && isOptNonNegNum(d, 'supplierCost')
+        && isOptNonNegNum(d, 'supplierPaidAmount');
+    }
+
+    function isValidPayment(d, tenantId) {
+      return d.tenantId == tenantId
+        && d.amount is number && d.amount > 0 && d.amount <= 1000000000
+        && d.method in ['card', 'mpesa', 'bank_transfer', 'cash']
+        && d.status in ['completed', 'pending', 'failed']
+        && isStrMax(d, 'paidByUid', 128)
+        && (!('currency' in d) || isValidCurrency(d.currency))
+        && isOptStrMax(d, 'receiptNo', 60)
+        && isOptStrMax(d, 'reference', 120)
+        && isOptStrMax(d, 'notes', 1000)
+        && isOptStrMax(d, 'paymentDate', 30)
+        && isOptStrMax(d, 'paymentTime', 20)
+        && isOptStrMax(d, 'recordedByName', 160)
+        && isOptBool(d, 'reconciled')
+        && (!('allocations' in d) || (d.allocations is list && d.allocations.size() <= 50));
+    }
+
+    function isValidTripExpense(d, tenantId) {
+      return d.tenantId == tenantId
+        && isValidCurrency(d.currency)
+        && d.amount is number && d.amount >= 0 && d.amount <= 1000000000
+        && d.paymentStatus in ['unpaid', 'paid']
+        && isStrMax(d, 'category', 80)
+        && isOptStrMax(d, 'description', 600)
+        && isOptStrMax(d, 'reference', 120);
+    }
+
+    function isValidAdjustment(d, tenantId) {
+      return d.tenantId == tenantId
+        && isStrMax(d, 'contactId', 100)
+        && d.adjustmentType in ['credit_note', 'refund', 'amendment_fee', 'cancellation_fee', 'supplier_settlement']
+        && isValidCurrency(d.currency)
+        && d.amount is number && d.amount >= 0 && d.amount <= 1000000000
+        && isOptStrMax(d, 'reason', 1000)
+        && isOptStrMax(d, 'reference', 120)
+        && isOptBool(d, 'reconciled');
+    }
+
+    function isValidEmailLog(d, tenantId) {
+      return d.tenantId == tenantId
+        && isStrMax(d, 'invoiceId', 100)
+        && isStrMax(d, 'recipientEmail', 160)
+        && d.deliveryMode in ['smtp_sent', 'outbox_queued', 'failed']
+        && isOptStrMax(d, 'subject', 240)
+        && isOptStrMax(d, 'bodyPreview', 2000);
+    }
+
+    function isValidAuditLog(d, tenantId) {
+      return d.tenantId == tenantId
+        && isStrMax(d, 'actorUid', 128)
+        && d.action in ['create', 'update', 'delete', 'payment', 'email', 'settings', 'reset', 'auth']
+        && isStrMax(d, 'entityType', 60)
+        && isStrMax(d, 'summary', 500);
+    }
+
+    // --- Collection Group Queries for Sign-In Discovery ---
+    match /{path=**}/members/{memberId} {
+      allow read: if isVerified() && (isSuperAdmin() || resource.data.uid == request.auth.uid);
     }
 
     match /{path=**}/invites/{inviteId} {
-      allow list: if isVerified() && resource.data.email == request.auth.token.email;
+      allow read: if isVerified() && (isSuperAdmin() || resource.data.email == userEmail());
     }
 
-    match /{path=**}/contacts/{contactId} {
-      allow list: if isVerified() && resource.data.type == 'client' && resource.data.email == request.auth.token.email;
+    // --- Platform Global Collections ---
+    match /platformSettings/{settingId} {
+      allow read: if isVerified();
+      allow create, update: if isSuperAdmin() && isValidPlatformSettings(request.resource.data);
+      allow delete: if isSuperAdmin();
     }
 
-    match /{path=**}/bookings/{bookingId} {
-      allow list: if isVerified() && resource.data.clientEmail == request.auth.token.email;
+    match /platformPackages/{packageId} {
+      allow read: if isVerified();
+      allow create, update: if isSuperAdmin() && isValidPackage(request.resource.data);
+      allow delete: if isSuperAdmin();
     }
 
-    match /{path=**}/payments/{paymentId} {
-      allow list: if isVerified() && resource.data.customerEmail == request.auth.token.email;
+    match /subscriptionTransactions/{txId} {
+      allow read: if isSuperAdmin()
+        || (isVerified() && isMember(resource.data.tenantId));
+      allow create: if isValidSubscriptionTx(request.resource.data)
+        && (
+          isSuperAdmin()
+          || (
+            isTenantAdmin(request.resource.data.tenantId)
+            && request.resource.data.status == 'Waiting'
+          )
+        );
+      allow update: if isSuperAdmin() && isValidSubscriptionTx(request.resource.data);
+      allow delete: if isSuperAdmin();
     }
 
-    match /{path=**}/bookingRequests/{requestId} {
-      allow list: if isVerified() && resource.data.clientEmail == request.auth.token.email;
-    }
-
-    // Tenant Root & Subcollections
+    // --- Multi-Tenant Workspaces ---
     match /tenants/{tenantId} {
-      allow get: if isValidId(tenantId) && (isTenantMember(tenantId) || isSuperAdmin());
-      allow list: if isSuperAdmin() || (isVerified() && existing().ownerUid == request.auth.uid);
-      allow create: if isVerified() &&
-        isValidId(tenantId) &&
-        isValidTenant(incoming()) &&
-        incoming().id == tenantId &&
-        incoming().ownerUid == request.auth.uid &&
-        incoming().ownerEmail == request.auth.token.email &&
-        incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time &&
-        existsAfter(/databases/$(database)/documents/tenants/$(tenantId)/members/$(request.auth.uid));
-      allow update: if isVerified() &&
-        isValidId(tenantId) &&
-        isValidTenant(incoming()) &&
-        (isTenantDirector(tenantId) || isSuperAdmin()) &&
-        incoming().id == existing().id &&
-        incoming().ownerUid == existing().ownerUid &&
-        incoming().ownerEmail == existing().ownerEmail &&
-        incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time &&
-        incoming().diff(existing()).affectedKeys().hasOnly([
-          'name', 'legalName', 'poBoxAddress', 'voucherAddress', 'phone', 'email',
-          'taxPin', 'defaultClause', 'businessUnits', 'currency', 'plan', 'subscriptionStatus',
-          'billingCycle', 'monthlyDocLimit', 'trialEndsAt', 'currentPeriodEnd', 'updatedAt'
-        ]);
-      allow delete: if isSuperAdmin() && isValidId(tenantId);
+      allow read: if isSuperAdmin()
+        || isMember(tenantId)
+        || (isVerified() && resource.data.ownerUid == request.auth.uid);
 
-      match /members/{uid} {
-        allow get: if isValidId(tenantId) && isValidId(uid) && (isTenantMember(tenantId) || (isVerified() && request.auth.uid == uid) || isSuperAdmin());
-        allow list: if isValidId(tenantId) && (isTenantMember(tenantId) || isSuperAdmin());
-        allow create: if isVerified() &&
-          isValidId(tenantId) &&
-          isValidId(uid) &&
-          isValidMember(incoming()) &&
-          incoming().tenantId == tenantId &&
-          incoming().uid == uid &&
-          incoming().createdAt == request.time &&
-          (
-            (uid == request.auth.uid && incoming().role == 'owner' && getAfter(/databases/$(database)/documents/tenants/$(tenantId)).data.ownerUid == request.auth.uid) ||
-            isTenantDirector(tenantId) ||
-            isSuperAdmin() ||
-            (
-              uid == request.auth.uid &&
-              incoming().email == request.auth.token.email &&
-              isValidId(incoming().inviteId) &&
-              exists(/databases/$(database)/documents/tenants/$(tenantId)/invites/$(incoming().inviteId)) &&
-              get(/databases/$(database)/documents/tenants/$(tenantId)/invites/$(incoming().inviteId)).data.email == request.auth.token.email &&
-              get(/databases/$(database)/documents/tenants/$(tenantId)/invites/$(incoming().inviteId)).data.status == 'pending' &&
-              get(/databases/$(database)/documents/tenants/$(tenantId)/invites/$(incoming().inviteId)).data.role == incoming().role &&
-              getAfter(/databases/$(database)/documents/tenants/$(tenantId)/invites/$(incoming().inviteId)).data.status == 'accepted'
+      allow create: if isVerified()
+        && isValidTenant(request.resource.data, tenantId)
+        && (
+          isSuperAdmin()
+          || (
+            request.resource.data.ownerUid == request.auth.uid
+            && request.resource.data.ownerEmail.lower() == userEmail()
+            && request.resource.data.subscriptionStatus in ['Trial', 'Waiting Approval']
+          )
+        );
+
+      allow update: if isValidTenant(request.resource.data, tenantId)
+        && (
+          isSuperAdmin()
+          || (isTenantAdmin(tenantId) && tenantBillingUnchanged())
+        );
+
+      allow delete: if isSuperAdmin();
+
+      // --- Members (keyed by Firebase Auth UID) ---
+      match /members/{memberId} {
+        allow read: if isSuperAdmin()
+          || isMember(tenantId)
+          || (isVerified() && memberId == request.auth.uid);
+
+        allow create: if isValidMember(request.resource.data, tenantId, memberId)
+          && (
+            isSuperAdmin()
+            || (
+              isTenantAdmin(tenantId)
+              && request.resource.data.role != 'superadmin'
+            )
+            || (
+              isVerified()
+              && memberId == request.auth.uid
+              && request.resource.data.role == 'admin'
+              && exists(/databases/$(database)/documents/tenants/$(tenantId))
+              && get(/databases/$(database)/documents/tenants/$(tenantId)).data.ownerUid == request.auth.uid
+            )
+            || (
+              isVerified()
+              && memberId == request.auth.uid
+              && request.resource.data.role != 'superadmin'
+              && 'inviteId' in request.resource.data
+              && request.resource.data.inviteId is string
+              && exists(/databases/$(database)/documents/tenants/$(tenantId)/invites/$(request.resource.data.inviteId))
+              && get(/databases/$(database)/documents/tenants/$(tenantId)/invites/$(request.resource.data.inviteId)).data.status == 'pending'
+              && get(/databases/$(database)/documents/tenants/$(tenantId)/invites/$(request.resource.data.inviteId)).data.email == userEmail()
+              && request.resource.data.role == get(/databases/$(database)/documents/tenants/$(tenantId)/invites/$(request.resource.data.inviteId)).data.role
+              && request.resource.data.permissions == get(/databases/$(database)/documents/tenants/$(tenantId)/invites/$(request.resource.data.inviteId)).data.permissions
+              && request.resource.data.allowedUnitCodes == get(/databases/$(database)/documents/tenants/$(tenantId)/invites/$(request.resource.data.inviteId)).data.allowedUnitCodes
+              && request.resource.data.isActive == true
+              && (!('contactId' in get(/databases/$(database)/documents/tenants/$(tenantId)/invites/$(request.resource.data.inviteId)).data)
+                || request.resource.data.contactId == get(/databases/$(database)/documents/tenants/$(tenantId)/invites/$(request.resource.data.inviteId)).data.contactId)
             )
           );
-        allow update: if isVerified() &&
-          isValidId(tenantId) &&
-          isValidId(uid) &&
-          isValidMember(incoming()) &&
-          (isTenantDirector(tenantId) || isSuperAdmin()) &&
-          incoming().uid == existing().uid &&
-          incoming().tenantId == existing().tenantId &&
-          incoming().createdAt == existing().createdAt &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['role', 'displayName']);
-        allow delete: if isValidId(tenantId) && isValidId(uid) && (isTenantDirector(tenantId) || isSuperAdmin()) && uid != request.auth.uid;
+
+        allow update: if isValidMember(request.resource.data, tenantId, memberId)
+          && (
+            isSuperAdmin()
+            || (
+              isTenantAdmin(tenantId)
+              && request.resource.data.role != 'superadmin'
+              && resource.data.role != 'superadmin'
+            )
+            || (
+              isVerified()
+              && memberId == request.auth.uid
+              && request.resource.data.role == resource.data.role
+              && request.resource.data.permissions == resource.data.permissions
+              && request.resource.data.isActive == resource.data.isActive
+              && request.resource.data.allowedUnitCodes == resource.data.allowedUnitCodes
+            )
+          );
+
+        allow delete: if isSuperAdmin()
+          || (isTenantAdmin(tenantId) && resource.data.role != 'superadmin' && memberId != request.auth.uid);
       }
 
+      // --- Email-Based Invites ---
       match /invites/{inviteId} {
-        allow get: if isValidId(tenantId) && isValidId(inviteId) && (isTenantDirector(tenantId) || (isVerified() && existing().email == request.auth.token.email) || isSuperAdmin());
-        allow list: if isValidId(tenantId) && (isTenantDirector(tenantId) || (isVerified() && existing().email == request.auth.token.email) || isSuperAdmin());
-        allow create: if isVerified() &&
-          isValidId(tenantId) &&
-          isValidId(inviteId) &&
-          isValidInvite(incoming()) &&
-          (isTenantDirector(tenantId) || isSuperAdmin()) &&
-          incoming().tenantId == tenantId &&
-          incoming().inviteId == inviteId &&
-          incoming().invitedBy == request.auth.uid &&
-          incoming().status == 'pending' &&
-          incoming().createdAt == request.time;
-        allow update: if isVerified() &&
-          isValidId(tenantId) &&
-          isValidId(inviteId) &&
-          isValidInvite(incoming()) &&
-          existing().email == request.auth.token.email &&
-          existing().status == 'pending' &&
-          incoming().status == 'accepted' &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['status']);
-        allow delete: if isValidId(tenantId) && isValidId(inviteId) && (isTenantDirector(tenantId) || isSuperAdmin());
-      }
-
-      match /contacts/{contactId} {
-        allow get: if isValidId(tenantId) && isValidId(contactId) && (isTenantMember(tenantId) || (isVerified() && existing().type == 'client' && existing().email == request.auth.token.email) || isSuperAdmin());
-        allow list: if isValidId(tenantId) && (isTenantMember(tenantId) || (isVerified() && existing().type == 'client' && existing().email == request.auth.token.email) || isSuperAdmin());
-        allow create: if isVerified() &&
-          isValidId(tenantId) &&
-          isValidId(contactId) &&
-          isValidContact(incoming()) &&
-          (isTenantMember(tenantId) || isSuperAdmin()) &&
-          incoming().tenantId == tenantId &&
-          incoming().createdBy == request.auth.uid &&
-          incoming().createdAt == request.time &&
-          incoming().updatedAt == request.time;
-        allow update: if isVerified() &&
-          isValidId(tenantId) &&
-          isValidId(contactId) &&
-          isValidContact(incoming()) &&
-          (isTenantMember(tenantId) || isSuperAdmin()) &&
-          incoming().tenantId == existing().tenantId &&
-          incoming().createdBy == existing().createdBy &&
-          incoming().createdAt == existing().createdAt &&
-          incoming().updatedAt == request.time &&
-          incoming().diff(existing()).affectedKeys().hasOnly([
-            'type', 'category', 'name', 'email', 'phone', 'address',
-            'taxPin', 'currency', 'openingBalance', 'creditLimit', 'notes', 'supplierRates', 'updatedAt'
-          ]);
-        allow delete: if isValidId(tenantId) && isValidId(contactId) && (isTenantDirector(tenantId) || isSuperAdmin());
-      }
-
-      match /bookings/{bookingId} {
-        allow get: if isValidId(tenantId) && isValidId(bookingId) && (isTenantMember(tenantId) || (isVerified() && existing().clientEmail == request.auth.token.email) || isSuperAdmin());
-        allow list: if isValidId(tenantId) && (isTenantMember(tenantId) || (isVerified() && existing().clientEmail == request.auth.token.email) || isSuperAdmin());
-        allow create: if isVerified() &&
-          isValidId(tenantId) &&
-          isValidId(bookingId) &&
-          isValidBooking(incoming()) &&
-          (isTenantMember(tenantId) || isSuperAdmin()) &&
-          incoming().tenantId == tenantId &&
-          incoming().createdBy == request.auth.uid &&
-          incoming().createdAt == request.time &&
-          incoming().updatedAt == request.time;
-        allow update: if isVerified() &&
-          isValidId(tenantId) &&
-          isValidId(bookingId) &&
-          isValidBooking(incoming()) &&
-          (isTenantMember(tenantId) || isSuperAdmin()) &&
-          incoming().tenantId == existing().tenantId &&
-          incoming().createdBy == existing().createdBy &&
-          incoming().createdAt == existing().createdAt &&
-          incoming().updatedAt == request.time &&
-          incoming().diff(existing()).affectedKeys().hasOnly([
-            'branchCode', 'bookingRef', 'clientId', 'clientName', 'clientEmail',
-            'favourOf', 'adults', 'children', 'startDate', 'endDate',
-            'balanceDueDate', 'status', 'notes', 'dispatch', 'amendmentHistory',
-            'cancellationFee', 'refundAmount', 'updatedAt'
-          ]);
-        allow delete: if isValidId(tenantId) && isValidId(bookingId) && (isTenantDirector(tenantId) || isSuperAdmin());
-      }
-
-      match /bookingRequests/{requestId} {
-        allow get: if isValidId(tenantId) && isValidId(requestId) && (isTenantMember(tenantId) || (isVerified() && existing().clientEmail == request.auth.token.email) || isSuperAdmin());
-        allow list: if isValidId(tenantId) && (isTenantMember(tenantId) || (isVerified() && existing().clientEmail == request.auth.token.email) || isSuperAdmin());
-        allow create: if isVerified() &&
-          isValidId(tenantId) &&
-          isValidId(requestId) &&
-          isValidBookingRequest(incoming()) &&
-          incoming().tenantId == tenantId &&
-          incoming().requestedByUid == request.auth.uid &&
-          incoming().status == 'pending' &&
-          incoming().staffNotes == '' &&
-          !('resolvedByUid' in incoming()) &&
-          incoming().createdAt == request.time &&
-          incoming().updatedAt == request.time &&
-          (
-            isTenantMember(tenantId) ||
-            isSuperAdmin() ||
-            (
-              incoming().clientEmail == request.auth.token.email &&
-              exists(/databases/$(database)/documents/tenants/$(tenantId)/bookings/$(incoming().bookingId)) &&
-              get(/databases/$(database)/documents/tenants/$(tenantId)/bookings/$(incoming().bookingId)).data.clientEmail == request.auth.token.email
+        allow read: if isSuperAdmin()
+          || isTenantAdmin(tenantId)
+          || (isVerified() && resource.data.email == userEmail());
+        allow create: if isTenantAdmin(tenantId) && isValidInvite(request.resource.data, tenantId, inviteId);
+        allow update: if isValidInvite(request.resource.data, tenantId, inviteId)
+          && (
+            isTenantAdmin(tenantId)
+            || (
+              isVerified()
+              && resource.data.email == userEmail()
+              && resource.data.status == 'pending'
+              && request.resource.data.status == 'accepted'
+              && request.resource.data.acceptedByUid == request.auth.uid
+              && request.resource.data.role == resource.data.role
             )
           );
-        allow update: if isVerified() &&
-          isValidId(tenantId) &&
-          isValidId(requestId) &&
-          isValidBookingRequest(incoming()) &&
-          (isTenantMember(tenantId) || isSuperAdmin()) &&
-          incoming().tenantId == existing().tenantId &&
-          incoming().bookingId == existing().bookingId &&
-          incoming().clientId == existing().clientId &&
-          incoming().clientEmail == existing().clientEmail &&
-          incoming().requestedByUid == existing().requestedByUid &&
-          incoming().createdAt == existing().createdAt &&
-          incoming().updatedAt == request.time &&
-          incoming().diff(existing()).affectedKeys().hasOnly([
-            'status', 'staffNotes', 'resolvedByUid', 'updatedAt'
-          ]);
-        allow delete: if isValidId(tenantId) && isValidId(requestId) && (isTenantDirector(tenantId) || isSuperAdmin());
+        allow delete: if isTenantAdmin(tenantId);
       }
 
+      // --- Contacts ---
+      match /contacts/{contactId} {
+        allow read: if isStaff(tenantId) || isClientOf(tenantId, resource.data);
+        allow create: if (isReservationsOrAdmin(tenantId) || isFinanceRole(tenantId))
+          && isValidContact(request.resource.data, tenantId);
+        allow update: if (isReservationsOrAdmin(tenantId) || isFinanceRole(tenantId))
+          && isValidContact(request.resource.data, tenantId);
+        allow delete: if isTenantAdmin(tenantId);
+      }
+
+      // --- Bookings ---
+      match /bookings/{bookingId} {
+        allow read: if isStaff(tenantId) || isClientOf(tenantId, resource.data);
+        allow create: if (isReservationsOrAdmin(tenantId) || isFinanceRole(tenantId))
+          && isValidBooking(request.resource.data, tenantId);
+        allow update: if isStaff(tenantId) && isValidBooking(request.resource.data, tenantId);
+        allow delete: if isTenantAdmin(tenantId);
+      }
+
+      // --- Client Booking Requests ---
+      match /bookingRequests/{requestId} {
+        allow read: if isStaff(tenantId)
+          || (isMember(tenantId) && resource.data.requestedByUid == request.auth.uid)
+          || isClientOf(tenantId, resource.data);
+        allow create: if isMember(tenantId)
+          && isValidBookingRequest(request.resource.data, tenantId)
+          && (isStaff(tenantId) || request.resource.data.requestedByUid == request.auth.uid);
+        allow update: if isStaff(tenantId) && isValidBookingRequest(request.resource.data, tenantId);
+        allow delete: if isTenantAdmin(tenantId);
+      }
+
+      // --- Local Purchase Orders (LPOs) ---
+      match /lpos/{lpoId} {
+        allow read: if isStaff(tenantId);
+        allow create: if (isReservationsOrAdmin(tenantId) || isFinanceRole(tenantId))
+          && isValidLpo(request.resource.data, tenantId);
+        allow update: if (isReservationsOrAdmin(tenantId) || isFinanceRole(tenantId))
+          && isValidLpo(request.resource.data, tenantId);
+        allow delete: if isTenantAdmin(tenantId);
+      }
+
+      // --- Invoices ---
       match /invoices/{invoiceId} {
-        allow get: if isValidId(tenantId) && isValidId(invoiceId) && (isTenantMember(tenantId) || (isVerified() && existing().customerEmail == request.auth.token.email) || isSuperAdmin());
-        allow list: if isValidId(tenantId) && (isTenantMember(tenantId) || (isVerified() && existing().customerEmail == request.auth.token.email) || isSuperAdmin());
-        allow create: if isVerified() &&
-          isValidId(tenantId) &&
-          isValidId(invoiceId) &&
-          isValidInvoice(incoming()) &&
-          (isTenantMember(tenantId) || isSuperAdmin()) &&
-          incoming().tenantId == tenantId &&
-          incoming().createdBy == request.auth.uid &&
-          incoming().createdAt == request.time &&
-          incoming().updatedAt == request.time;
-        allow update: if isVerified() &&
-          isValidId(tenantId) &&
-          isValidId(invoiceId) &&
-          isValidInvoice(incoming()) &&
-          (isTenantMember(tenantId) || isSuperAdmin()) &&
-          incoming().tenantId == existing().tenantId &&
-          incoming().createdBy == existing().createdBy &&
-          incoming().createdAt == existing().createdAt &&
-          incoming().updatedAt == request.time &&
-          incoming().diff(existing()).affectedKeys().hasOnly([
-            'branchCode', 'invoiceType', 'bookingId', 'clientId', 'agencySnapshot',
-            'invoiceNo', 'issueDate', 'dueDate', 'lpoNo', 'customerName', 'customerEmail',
-            'customerAddress', 'serviceRenderedSummary', 'lineItems', 'totalDue', 'paidAmount',
-            'currency', 'fxRateToBase', 'version', 'status', 'portalToken', 'lastReminderSentAt', 'reminderCount', 'updatedAt'
-          ]);
-        allow delete: if isValidId(tenantId) && isValidId(invoiceId) && (isTenantDirector(tenantId) || isSuperAdmin());
+        allow read: if isStaff(tenantId) || isClientOf(tenantId, resource.data);
+        allow create: if (isFinanceRole(tenantId) || isReservationsOrAdmin(tenantId))
+          && isValidInvoice(request.resource.data, tenantId);
+        allow update: if (isFinanceRole(tenantId) || isReservationsOrAdmin(tenantId))
+          && isValidInvoice(request.resource.data, tenantId);
+        allow delete: if isTenantAdmin(tenantId);
       }
 
+      // --- Hotel Vouchers ---
       match /vouchers/{voucherId} {
-        allow get: if isValidId(tenantId) && isValidId(voucherId) && (isTenantMember(tenantId) || isSuperAdmin());
-        allow list: if isValidId(tenantId) && (isTenantMember(tenantId) || isSuperAdmin());
-        allow create: if isVerified() &&
-          isValidId(tenantId) &&
-          isValidId(voucherId) &&
-          isValidVoucher(incoming()) &&
-          (isTenantMember(tenantId) || isSuperAdmin()) &&
-          incoming().tenantId == tenantId &&
-          incoming().createdBy == request.auth.uid &&
-          incoming().createdAt == request.time &&
-          incoming().updatedAt == request.time;
-        allow update: if isVerified() &&
-          isValidId(tenantId) &&
-          isValidId(voucherId) &&
-          isValidVoucher(incoming()) &&
-          (isTenantMember(tenantId) || isSuperAdmin()) &&
-          incoming().tenantId == existing().tenantId &&
-          incoming().createdBy == existing().createdBy &&
-          incoming().createdAt == existing().createdAt &&
-          incoming().updatedAt == request.time &&
-          incoming().diff(existing()).affectedKeys().hasOnly([
-            'branchCode', 'bookingId', 'supplierId', 'voucherNo', 'toRecipient',
-            'unit', 'ats', 'favourOf', 'datesLabel', 'actionType', 'dateRequiredIn',
-            'dateRequiredOut', 'nights', 'amendedFromIn', 'amendedFromOut',
-            'twinWb', 'singleWb', 'doubleWb', 'tripleWb', 'amendedTwinWb', 'amendedSingleWb',
-            'amendedDoubleWb', 'amendedTripleWb', 'chargeAloha', 'extrasDirectCash', 'customBillingClause',
-            'mealPlan', 'specialRequirementsFlag', 'specialRequirements', 'requestStatus',
-            'confirmationRef', 'followUpDate', 'supplierCost', 'supplierCurrency', 'supplierPaidAmount',
-            'fxRateToBase', 'version', 'amendmentHistory',
-            'signedBy', 'company', 'confirmationDate', 'copyEdition', 'linkedInvoiceId',
-            'updatedAt'
-          ]);
-        allow delete: if isValidId(tenantId) && isValidId(voucherId) && (isTenantDirector(tenantId) || isSuperAdmin());
+        allow read: if isStaff(tenantId);
+        allow create: if (isReservationsOrAdmin(tenantId) || isFinanceRole(tenantId))
+          && isValidVoucher(request.resource.data, tenantId);
+        allow update: if (isReservationsOrAdmin(tenantId) || isFinanceRole(tenantId))
+          && isValidVoucher(request.resource.data, tenantId);
+        allow delete: if isTenantAdmin(tenantId);
       }
 
+      // --- Payments (Admin/Accounts can add, edit, mark failed, and delete with atomic balance recalc) ---
       match /payments/{paymentId} {
-        allow get: if isValidId(tenantId) && isValidId(paymentId) && (isTenantMember(tenantId) || (isVerified() && existing().customerEmail == request.auth.token.email) || isSuperAdmin());
-        allow list: if isValidId(tenantId) && (isTenantMember(tenantId) || (isVerified() && existing().customerEmail == request.auth.token.email) || isSuperAdmin());
-        allow create: if isVerified() &&
-          isValidId(tenantId) &&
-          isValidId(paymentId) &&
-          isValidPayment(incoming()) &&
-          (isTenantMember(tenantId) || isSuperAdmin()) &&
-          incoming().tenantId == tenantId &&
-          incoming().paidByUid == request.auth.uid &&
-          incoming().createdAt == request.time &&
-          existsAfter(/databases/$(database)/documents/tenants/$(tenantId)/invoices/$(incoming().invoiceId)) &&
-          getAfter(/databases/$(database)/documents/tenants/$(tenantId)/invoices/$(incoming().invoiceId)).data.updatedAt == request.time;
-        allow update: if isVerified() &&
-          isValidId(tenantId) &&
-          isValidId(paymentId) &&
-          isValidPayment(incoming()) &&
-          (isTenantMember(tenantId) || isSuperAdmin()) &&
-          incoming().tenantId == existing().tenantId &&
-          incoming().paidByUid == existing().paidByUid &&
-          incoming().createdAt == existing().createdAt &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['reconciled']);
-        allow delete: if false;
+        allow read: if isStaff(tenantId) || isClientOf(tenantId, resource.data);
+        allow create: if isFinanceRole(tenantId) && isValidPayment(request.resource.data, tenantId);
+        allow update: if isFinanceRole(tenantId) && isValidPayment(request.resource.data, tenantId);
+        allow delete: if isTenantAdmin(tenantId) || isFinanceRole(tenantId);
       }
 
+      // --- Trip Expenses ---
       match /tripExpenses/{expenseId} {
-        allow get: if isValidId(tenantId) && isValidId(expenseId) && (isTenantMember(tenantId) || isSuperAdmin());
-        allow list: if isValidId(tenantId) && (isTenantMember(tenantId) || isSuperAdmin());
-        allow create: if isVerified() &&
-          isValidId(tenantId) &&
-          isValidId(expenseId) &&
-          isValidTripExpense(incoming()) &&
-          (isTenantMember(tenantId) || isSuperAdmin()) &&
-          incoming().tenantId == tenantId &&
-          incoming().createdBy == request.auth.uid &&
-          incoming().createdAt == request.time &&
-          incoming().updatedAt == request.time;
-        allow update: if isVerified() &&
-          isValidId(tenantId) &&
-          isValidId(expenseId) &&
-          isValidTripExpense(incoming()) &&
-          (isTenantMember(tenantId) || isSuperAdmin()) &&
-          incoming().tenantId == existing().tenantId &&
-          incoming().createdBy == existing().createdBy &&
-          incoming().createdAt == existing().createdAt &&
-          incoming().updatedAt == request.time &&
-          incoming().diff(existing()).affectedKeys().hasOnly([
-            'supplierId', 'supplierName', 'voucherId', 'category', 'description',
-            'currency', 'amount', 'fxRateToBase', 'expenseDate', 'paymentStatus', 'reference', 'updatedAt'
-          ]);
-        allow delete: if isValidId(tenantId) && isValidId(expenseId) && (isTenantMember(tenantId) || isSuperAdmin());
+        allow read: if isStaff(tenantId);
+        allow create: if (isFinanceRole(tenantId) || isReservationsOrAdmin(tenantId))
+          && isValidTripExpense(request.resource.data, tenantId);
+        allow update: if (isFinanceRole(tenantId) || isReservationsOrAdmin(tenantId))
+          && isValidTripExpense(request.resource.data, tenantId);
+        allow delete: if isTenantAdmin(tenantId);
       }
 
+      // --- Ledger Adjustments ---
       match /adjustments/{adjustmentId} {
-        allow get: if isValidId(tenantId) && isValidId(adjustmentId) && (isTenantMember(tenantId) || isSuperAdmin());
-        allow list: if isValidId(tenantId) && (isTenantMember(tenantId) || isSuperAdmin());
-        allow create: if isVerified() &&
-          isValidId(tenantId) &&
-          isValidId(adjustmentId) &&
-          isValidLedgerAdjustment(incoming()) &&
-          (isTenantMember(tenantId) || isSuperAdmin()) &&
-          incoming().tenantId == tenantId &&
-          incoming().createdBy == request.auth.uid &&
-          incoming().createdAt == request.time;
-        allow update: if isVerified() &&
-          isValidId(tenantId) &&
-          isValidId(adjustmentId) &&
-          isValidLedgerAdjustment(incoming()) &&
-          (isTenantMember(tenantId) || isSuperAdmin()) &&
-          incoming().tenantId == existing().tenantId &&
-          incoming().createdBy == existing().createdBy &&
-          incoming().createdAt == existing().createdAt &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['reconciled']);
-        allow delete: if false;
+        allow read: if isStaff(tenantId);
+        allow create: if isFinanceRole(tenantId) && isValidAdjustment(request.resource.data, tenantId);
+        allow update: if isFinanceRole(tenantId) && isValidAdjustment(request.resource.data, tenantId);
+        allow delete: if isTenantAdmin(tenantId);
       }
 
+      // --- Overdue Email Logs ---
       match /emailLogs/{logId} {
-        allow get: if isValidId(tenantId) && isValidId(logId) && (isTenantMember(tenantId) || isSuperAdmin());
-        allow list: if isValidId(tenantId) && (isTenantMember(tenantId) || isSuperAdmin());
-        allow create: if isVerified() &&
-          isValidId(tenantId) &&
-          isValidId(logId) &&
-          isValidEmailLog(incoming()) &&
-          (isTenantMember(tenantId) || isSuperAdmin()) &&
-          incoming().tenantId == tenantId &&
-          incoming().sentByUid == request.auth.uid &&
-          incoming().createdAt == request.time;
-        allow update, delete: if false;
+        allow read: if isStaff(tenantId);
+        allow create: if isStaff(tenantId) && isValidEmailLog(request.resource.data, tenantId);
+        allow update: if false;
+        allow delete: if isTenantAdmin(tenantId);
       }
 
-      match /subscriptionInvoices/{subPaymentId} {
-        allow get: if isValidId(tenantId) && isValidId(subPaymentId) && (isTenantDirector(tenantId) || isSuperAdmin());
-        allow list: if isValidId(tenantId) && (isTenantDirector(tenantId) || isSuperAdmin());
-        allow create: if isVerified() &&
-          isValidId(tenantId) &&
-          isValidId(subPaymentId) &&
-          isValidSubscriptionInvoice(incoming()) &&
-          (isTenantDirector(tenantId) || isSuperAdmin()) &&
-          incoming().tenantId == tenantId &&
-          incoming().paidByUid == request.auth.uid &&
-          incoming().createdAt == request.time;
-        allow update, delete: if false;
+      // --- Audit Logs (Append-only) ---
+      match /auditLogs/{logId} {
+        allow read: if isStaff(tenantId);
+        allow create: if isMember(tenantId)
+          && isValidAuditLog(request.resource.data, tenantId)
+          && (isSuperAdmin() || request.resource.data.actorUid == request.auth.uid);
+        allow update: if false;
+        allow delete: if isSuperAdmin();
       }
+
+      // --- Subscription Billing Invoices ---
+      match /subscriptionInvoices/{subInvId} {
+        allow read: if isSuperAdmin() || isTenantAdmin(tenantId);
+        allow create: if (isSuperAdmin() || isTenantAdmin(tenantId))
+          && request.resource.data.tenantId == tenantId
+          && request.resource.data.amount is number
+          && request.resource.data.amount >= 0;
+        allow update: if isSuperAdmin();
+        allow delete: if isSuperAdmin();
+      }
+    }
+
+    // Default deny
+    match /{document=**} {
+      allow read, write: if false;
     }
   }
 }

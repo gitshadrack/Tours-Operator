@@ -1,442 +1,330 @@
 {
   "entities": {
+    "PlatformSettings": {
+      "title": "PlatformSettings",
+      "description": "Global SaaS platform configuration managed by the platform superadmin.",
+      "type": "object",
+      "properties": {
+        "appName": { "type": "string", "maxLength": 160 },
+        "logoUrl": { "type": "string", "maxLength": 360000 },
+        "supportEmail": { "type": "string", "maxLength": 160 },
+        "supportPhone": { "type": "string", "maxLength": 60 },
+        "defaultCurrency": { "type": "string", "enum": ["USD", "KES", "EUR"] },
+        "gracePeriodDays": { "type": "number", "minimum": 0, "maximum": 365 },
+        "paymentInstructions": { "type": "string", "maxLength": 2000 },
+        "enabledGateways": { "type": "object" },
+        "updatedAt": { "type": "timestamp" }
+      },
+      "required": ["appName", "defaultCurrency", "gracePeriodDays"]
+    },
+    "SubscriptionPackage": {
+      "title": "SubscriptionPackage",
+      "description": "SaaS subscription tier definitions and module entitlements.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 80 },
+        "name": { "type": "string", "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 1000 },
+        "price": { "type": "number", "minimum": 0 },
+        "currency": { "type": "string", "enum": ["USD", "KES", "EUR"] },
+        "interval": { "type": "string", "enum": ["Monthly", "Quarterly", "Yearly", "Lifetime"] },
+        "trialDays": { "type": "number", "minimum": 0, "maximum": 365 },
+        "maxBusinessUnits": { "type": "number", "minimum": 0 },
+        "maxUsers": { "type": "number", "minimum": 0 },
+        "maxMonthlyDocs": { "type": "number", "minimum": 0 },
+        "modules": { "type": "object" },
+        "isActive": { "type": "boolean" },
+        "isPopular": { "type": "boolean" },
+        "sortOrder": { "type": "number", "minimum": 0 },
+        "createdAt": { "type": "timestamp" },
+        "updatedAt": { "type": "timestamp" }
+      },
+      "required": ["id", "name", "price", "currency", "interval", "isActive"]
+    },
+    "SubscriptionTransaction": {
+      "title": "SubscriptionTransaction",
+      "description": "Platform subscription payment and approval records.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 80 },
+        "tenantId": { "type": "string", "maxLength": 80 },
+        "businessName": { "type": "string", "maxLength": 160 },
+        "packageId": { "type": "string", "maxLength": 80 },
+        "packageName": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["Approved", "Waiting", "Declined", "Expired"] },
+        "startDate": { "type": "string", "maxLength": 30 },
+        "trialEndDate": { "type": "string", "maxLength": 30 },
+        "endDate": { "type": "string", "maxLength": 30 },
+        "paidVia": { "type": "string", "enum": ["Bank Transfer", "M-Pesa", "Card", "Manual/Admin"] },
+        "paymentTransactionRef": { "type": "string", "maxLength": 120 },
+        "amountPaid": { "type": "number", "minimum": 0 },
+        "currency": { "type": "string", "enum": ["USD", "KES", "EUR"] },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "createdBy": { "type": "string", "maxLength": 160 },
+        "createdAt": { "type": "timestamp" },
+        "updatedAt": { "type": "timestamp" }
+      },
+      "required": ["id", "tenantId", "packageId", "status", "amountPaid", "currency", "paidVia"]
+    },
     "Tenant": {
       "title": "Tenant",
-      "description": "Multi-tenant Tour Operator business workspace scoped by business_id with branches, branding, tax PIN, and subscription tier.",
+      "description": "Isolated tour operator workspace with settings, branches, branding, and subscription state.",
       "type": "object",
       "properties": {
-        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "name": { "type": "string", "maxLength": 140 },
-        "legalName": { "type": "string", "maxLength": 160 },
-        "poBoxAddress": { "type": "string", "maxLength": 240 },
-        "voucherAddress": { "type": "string", "maxLength": 240 },
-        "phone": { "type": "string", "maxLength": 100 },
-        "email": { "type": "string", "format": "email", "maxLength": 160 },
-        "taxPin": { "type": "string", "maxLength": 60 },
-        "defaultClause": { "type": "string", "maxLength": 240 },
-        "businessUnits": { "type": "array" },
+        "id": { "type": "string", "maxLength": 80 },
+        "name": { "type": "string", "maxLength": 160 },
+        "legalName": { "type": "string", "maxLength": 200 },
+        "logoUrl": { "type": "string", "maxLength": 360000 },
+        "poBoxAddress": { "type": "string", "maxLength": 400 },
+        "voucherAddress": { "type": "string", "maxLength": 400 },
+        "phone": { "type": "string", "maxLength": 80 },
+        "email": { "type": "string", "maxLength": 160 },
+        "taxPin": { "type": "string", "maxLength": 80 },
+        "defaultClause": { "type": "string", "maxLength": 1500 },
+        "businessUnits": { "type": "array", "maxItems": 30 },
         "currency": { "type": "string", "enum": ["USD", "KES", "EUR"] },
-        "plan": { "type": "string", "enum": ["starter", "growth", "enterprise"] },
-        "subscriptionStatus": { "type": "string", "enum": ["trialing", "active", "past_due", "cancelled"] },
+        "isActive": { "type": "boolean" },
+        "packageId": { "type": "string", "maxLength": 80 },
+        "packageName": { "type": "string", "maxLength": 120 },
+        "plan": { "type": "string", "maxLength": 80 },
+        "subscriptionStatus": { "type": "string", "enum": ["Active", "Trial", "Expired", "Waiting Approval", "Inactive"] },
         "billingCycle": { "type": "string", "enum": ["monthly", "annual"] },
-        "monthlyDocLimit": { "type": "number" },
+        "maxBusinessUnits": { "type": "number", "minimum": 0 },
+        "maxUsers": { "type": "number", "minimum": 0 },
+        "monthlyDocLimit": { "type": "number", "minimum": 0 },
+        "enabledModules": { "type": "object" },
+        "documentNumbering": { "type": "object" },
+        "overdueReminderSettings": { "type": "object" },
         "trialEndsAt": { "type": "string", "maxLength": 40 },
         "currentPeriodEnd": { "type": "string", "maxLength": 40 },
-        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "ownerEmail": { "type": "string", "format": "email", "maxLength": 160 },
-        "createdAt": { "type": "string", "format": "date-time" },
-        "updatedAt": { "type": "string", "format": "date-time" }
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "ownerEmail": { "type": "string", "maxLength": 160 },
+        "createdAt": { "type": "timestamp" },
+        "updatedAt": { "type": "timestamp" }
       },
-      "required": [
-        "id", "name", "legalName", "poBoxAddress", "voucherAddress", "phone", "email",
-        "taxPin", "defaultClause", "businessUnits", "currency", "plan", "subscriptionStatus",
-        "billingCycle", "monthlyDocLimit", "trialEndsAt", "currentPeriodEnd",
-        "ownerUid", "ownerEmail", "createdAt", "updatedAt"
-      ]
+      "required": ["id", "name", "currency", "isActive", "subscriptionStatus", "ownerUid", "ownerEmail"]
     },
-    "TenantMember": {
-      "title": "TenantMember",
-      "description": "Staff user membership and ERP role within a tour operator business.",
+    "Member": {
+      "title": "Member",
+      "description": "Tenant user profile linked to a Firebase Auth UID (no plaintext passwords).",
       "type": "object",
       "properties": {
-        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "tenantId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "email": { "type": "string", "format": "email", "maxLength": 160 },
-        "displayName": { "type": "string", "maxLength": 120 },
-        "role": { "type": "string", "enum": ["owner", "director", "operator", "accountant"] },
-        "inviteId": { "type": "string", "maxLength": 128 },
-        "createdAt": { "type": "string", "format": "date-time" }
+        "id": { "type": "string", "maxLength": 128 },
+        "uid": { "type": "string", "maxLength": 128 },
+        "tenantId": { "type": "string", "maxLength": 80 },
+        "isSuperadmin": { "type": "boolean" },
+        "prefix": { "type": "string", "maxLength": 20 },
+        "firstName": { "type": "string", "maxLength": 100 },
+        "lastName": { "type": "string", "maxLength": 100 },
+        "displayName": { "type": "string", "maxLength": 160 },
+        "email": { "type": "string", "maxLength": 160 },
+        "username": { "type": "string", "maxLength": 80 },
+        "role": { "type": "string", "enum": ["superadmin", "admin", "reservations", "accounts", "driver_guide", "client", "custom"] },
+        "customRoleName": { "type": "string", "maxLength": 80 },
+        "permissions": { "type": "array", "maxItems": 20 },
+        "allowedUnitCodes": { "type": "array", "maxItems": 30 },
+        "defaultUnitCode": { "type": "string", "maxLength": 20 },
+        "isActive": { "type": "boolean" },
+        "contactId": { "type": "string", "maxLength": 100 },
+        "lastLoginAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "timestamp" },
+        "updatedAt": { "type": "timestamp" }
       },
-      "required": ["uid", "tenantId", "email", "displayName", "role", "inviteId", "createdAt"]
+      "required": ["id", "uid", "tenantId", "email", "username", "role", "isActive"]
     },
-    "TenantInvite": {
-      "title": "TenantInvite",
-      "description": "Pending staff role invitation scoped to a tour operator business.",
+    "Invite": {
+      "title": "Invite",
+      "description": "Email-based workspace invitation for staff and client portal users signing in with Google.",
       "type": "object",
       "properties": {
-        "inviteId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "tenantId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "tenantName": { "type": "string", "maxLength": 140 },
-        "email": { "type": "string", "format": "email", "maxLength": 160 },
-        "role": { "type": "string", "enum": ["director", "operator", "accountant"] },
-        "invitedBy": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "status": { "type": "string", "enum": ["pending", "accepted"] },
-        "createdAt": { "type": "string", "format": "date-time" }
+        "id": { "type": "string", "maxLength": 128 },
+        "tenantId": { "type": "string", "maxLength": 80 },
+        "tenantName": { "type": "string", "maxLength": 160 },
+        "prefix": { "type": "string", "maxLength": 20 },
+        "firstName": { "type": "string", "maxLength": 100 },
+        "lastName": { "type": "string", "maxLength": 100 },
+        "displayName": { "type": "string", "maxLength": 160 },
+        "email": { "type": "string", "maxLength": 160 },
+        "username": { "type": "string", "maxLength": 80 },
+        "role": { "type": "string", "enum": ["admin", "reservations", "accounts", "driver_guide", "client", "custom"] },
+        "customRoleName": { "type": "string", "maxLength": 80 },
+        "permissions": { "type": "array", "maxItems": 20 },
+        "allowedUnitCodes": { "type": "array", "maxItems": 30 },
+        "defaultUnitCode": { "type": "string", "maxLength": 20 },
+        "contactId": { "type": "string", "maxLength": 100 },
+        "isActive": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["pending", "accepted", "revoked"] },
+        "acceptedByUid": { "type": "string", "maxLength": 128 },
+        "invitedByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "timestamp" },
+        "updatedAt": { "type": "timestamp" }
       },
-      "required": ["inviteId", "tenantId", "tenantName", "email", "role", "invitedBy", "status", "createdAt"]
+      "required": ["id", "tenantId", "email", "role", "status"]
     },
     "Contact": {
       "title": "Contact",
-      "description": "Client, tour agent, or supplier (lodge, camp, hotel, airline, transport) belonging to a business, including optional supplier room rates & billing defaults.",
+      "description": "Client or supplier/hotel contact record scoped to a tenant.",
       "type": "object",
       "properties": {
-        "tenantId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "id": { "type": "string" },
+        "tenantId": { "type": "string" },
         "type": { "type": "string", "enum": ["client", "supplier"] },
-        "category": { "type": "string", "maxLength": 60 },
-        "name": { "type": "string", "maxLength": 160 },
-        "email": { "type": "string", "maxLength": 160 },
-        "phone": { "type": "string", "maxLength": 80 },
-        "address": { "type": "string", "maxLength": 400 },
-        "taxPin": { "type": "string", "maxLength": 60 },
+        "category": { "type": "string" },
+        "name": { "type": "string" },
+        "email": { "type": "string" },
+        "phone": { "type": "string" },
+        "address": { "type": "string" },
+        "taxPin": { "type": "string" },
         "currency": { "type": "string", "enum": ["USD", "KES", "EUR"] },
         "openingBalance": { "type": "number" },
         "creditLimit": { "type": "number" },
-        "notes": { "type": "string", "maxLength": 600 },
+        "notes": { "type": "string" },
         "supplierRates": { "type": "object" },
-        "createdBy": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "createdAt": { "type": "string", "format": "date-time" },
-        "updatedAt": { "type": "string", "format": "date-time" }
+        "createdBy": { "type": "string" },
+        "createdAt": { "type": "timestamp" },
+        "updatedAt": { "type": "timestamp" }
       },
-      "required": [
-        "tenantId", "type", "category", "name", "email", "phone", "address",
-        "taxPin", "currency", "openingBalance", "creditLimit", "notes",
-        "createdBy", "createdAt", "updatedAt"
-      ]
+      "required": ["id", "tenantId", "type", "name", "currency"]
     },
     "Booking": {
       "title": "Booking",
-      "description": "Central tour booking file with pax, travel dates, balance due date, vehicle/driver dispatch, and amendment history.",
+      "description": "Tour booking file with dates, pax, status, and dispatch details.",
       "type": "object",
-      "properties": {
-        "tenantId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "branchCode": { "type": "string", "maxLength": 20 },
-        "bookingRef": { "type": "string", "maxLength": 40, "pattern": "^[A-Za-z0-9_\\-]+$" },
-        "clientId": { "type": "string", "maxLength": 128 },
-        "clientName": { "type": "string", "maxLength": 160 },
-        "clientEmail": { "type": "string", "maxLength": 160 },
-        "favourOf": { "type": "string", "maxLength": 160 },
-        "adults": { "type": "number" },
-        "children": { "type": "number" },
-        "startDate": { "type": "string", "maxLength": 20 },
-        "endDate": { "type": "string", "maxLength": 20 },
-        "balanceDueDate": { "type": "string", "maxLength": 20 },
-        "status": { "type": "string", "enum": ["Inquiry", "Confirmed", "Amended", "Cancelled", "Completed"] },
-        "notes": { "type": "string", "maxLength": 1000 },
-        "dispatch": { "type": "object" },
-        "amendmentHistory": { "type": "array" },
-        "cancellationFee": { "type": "number" },
-        "refundAmount": { "type": "number" },
-        "createdBy": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "createdAt": { "type": "string", "format": "date-time" },
-        "updatedAt": { "type": "string", "format": "date-time" }
-      },
-      "required": [
-        "tenantId", "branchCode", "bookingRef", "clientId", "clientName", "clientEmail",
-        "favourOf", "adults", "children", "startDate", "endDate", "balanceDueDate",
-        "status", "notes", "createdBy", "createdAt", "updatedAt"
-      ]
+      "required": ["id", "tenantId", "bookingRef", "clientName", "status"]
     },
     "BookingRequest": {
       "title": "BookingRequest",
-      "description": "Client-submitted amendment or cancellation request queued for tour operator staff approval.",
+      "description": "Client-submitted amendment or cancellation request.",
       "type": "object",
-      "properties": {
-        "tenantId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "bookingId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "bookingRef": { "type": "string", "maxLength": 40 },
-        "clientId": { "type": "string", "maxLength": 128 },
-        "clientName": { "type": "string", "maxLength": 160 },
-        "clientEmail": { "type": "string", "format": "email", "maxLength": 160 },
-        "requestType": { "type": "string", "enum": ["amendment", "cancellation"] },
-        "preferredDates": { "type": "string", "maxLength": 120 },
-        "message": { "type": "string", "maxLength": 800 },
-        "status": { "type": "string", "enum": ["pending", "approved", "declined"] },
-        "staffNotes": { "type": "string", "maxLength": 500 },
-        "requestedByUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "resolvedByUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "createdAt": { "type": "string", "format": "date-time" },
-        "updatedAt": { "type": "string", "format": "date-time" }
-      },
-      "required": [
-        "tenantId", "bookingId", "bookingRef", "clientId", "clientName", "clientEmail",
-        "requestType", "preferredDates", "message", "status", "staffNotes",
-        "requestedByUid", "createdAt", "updatedAt"
-      ]
+      "required": ["id", "tenantId", "bookingId", "requestType", "status", "requestedByUid"]
+    },
+    "Lpo": {
+      "title": "Lpo",
+      "description": "Supplier purchase order or client Local Purchase Order.",
+      "type": "object",
+      "required": ["id", "tenantId", "lpoNo", "category", "status", "totalAmount", "currency"]
     },
     "Invoice": {
       "title": "Invoice",
-      "description": "Advance/proforma/tax invoice scoped by business_id and branchCode with FX rate and revision tracking.",
+      "description": "Advance, Proforma, or Tax Invoice with optional VAT/tax fields.",
       "type": "object",
-      "properties": {
-        "tenantId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "branchCode": { "type": "string", "maxLength": 20 },
-        "invoiceType": { "type": "string", "enum": ["Advance", "Proforma", "Tax Invoice"] },
-        "bookingId": { "type": "string", "maxLength": 128 },
-        "clientId": { "type": "string", "maxLength": 128 },
-        "agencySnapshot": { "type": "object" },
-        "invoiceNo": { "type": "string", "maxLength": 40, "pattern": "^[A-Za-z0-9_\\-]+$" },
-        "issueDate": { "type": "string", "maxLength": 20 },
-        "dueDate": { "type": "string", "maxLength": 20 },
-        "lpoNo": { "type": "string", "maxLength": 60 },
-        "customerName": { "type": "string", "maxLength": 160 },
-        "customerEmail": { "type": "string", "format": "email", "maxLength": 160 },
-        "customerAddress": { "type": "string", "maxLength": 400 },
-        "serviceRenderedSummary": { "type": "string", "maxLength": 1000 },
-        "lineItems": { "type": "array" },
-        "totalDue": { "type": "number" },
-        "paidAmount": { "type": "number" },
-        "currency": { "type": "string", "enum": ["USD", "KES", "EUR"] },
-        "fxRateToBase": { "type": "number" },
-        "version": { "type": "number" },
-        "status": { "type": "string", "enum": ["pending", "partial", "paid", "overdue", "cancelled"] },
-        "portalToken": { "type": "string", "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "lastReminderSentAt": { "type": "string", "maxLength": 40 },
-        "reminderCount": { "type": "number" },
-        "createdBy": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "createdAt": { "type": "string", "format": "date-time" },
-        "updatedAt": { "type": "string", "format": "date-time" }
-      },
-      "required": [
-        "tenantId", "branchCode", "invoiceType", "bookingId", "clientId", "agencySnapshot",
-        "invoiceNo", "issueDate", "dueDate", "lpoNo", "customerName", "customerEmail",
-        "customerAddress", "serviceRenderedSummary", "lineItems", "totalDue", "paidAmount",
-        "currency", "status", "portalToken", "lastReminderSentAt", "reminderCount",
-        "createdBy", "createdAt", "updatedAt"
-      ]
+      "required": ["id", "tenantId", "invoiceNo", "customerName", "totalDue", "paidAmount", "currency", "status"]
     },
     "Voucher": {
       "title": "Voucher",
-      "description": "Supplier/hotel reservation voucher linked to a booking with confirmation ref, supplier cost, and amendment history.",
+      "description": "Hotel/supplier reservation, amendment, or cancellation voucher.",
       "type": "object",
-      "properties": {
-        "tenantId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "branchCode": { "type": "string", "maxLength": 20 },
-        "bookingId": { "type": "string", "maxLength": 128 },
-        "supplierId": { "type": "string", "maxLength": 128 },
-        "voucherNo": { "type": "string", "maxLength": 40, "pattern": "^[A-Za-z0-9_\\-]+$" },
-        "toRecipient": { "type": "string", "maxLength": 240 },
-        "unit": { "type": "string", "maxLength": 120 },
-        "ats": { "type": "string", "maxLength": 120 },
-        "favourOf": { "type": "string", "maxLength": 160 },
-        "datesLabel": { "type": "string", "maxLength": 100 },
-        "actionType": { "type": "string", "enum": ["RESERVE", "AMEND", "CANCEL"] },
-        "dateRequiredIn": { "type": "string", "maxLength": 20 },
-        "dateRequiredOut": { "type": "string", "maxLength": 20 },
-        "nights": { "type": "number" },
-        "amendedFromIn": { "type": "string", "maxLength": 20 },
-        "amendedFromOut": { "type": "string", "maxLength": 20 },
-        "twinWb": { "type": "string", "maxLength": 60 },
-        "singleWb": { "type": "string", "maxLength": 60 },
-        "doubleWb": { "type": "string", "maxLength": 60 },
-        "tripleWb": { "type": "string", "maxLength": 60 },
-        "amendedTwinWb": { "type": "string", "maxLength": 60 },
-        "amendedSingleWb": { "type": "string", "maxLength": 60 },
-        "amendedDoubleWb": { "type": "string", "maxLength": 60 },
-        "amendedTripleWb": { "type": "string", "maxLength": 60 },
-        "chargeAloha": { "type": "boolean" },
-        "extrasDirectCash": { "type": "boolean" },
-        "customBillingClause": { "type": "string", "maxLength": 240 },
-        "mealPlan": { "type": "string", "enum": ["BB", "HB", "FB", "AI", "NONE"] },
-        "specialRequirementsFlag": { "type": "boolean" },
-        "specialRequirements": { "type": "string", "maxLength": 800 },
-        "requestStatus": { "type": "string", "enum": ["CONFIRMED", "CANCELLED", "WAITLISTED", "PENDING", "AMENDED"] },
-        "confirmationRef": { "type": "string", "maxLength": 80 },
-        "followUpDate": { "type": "string", "maxLength": 20 },
-        "supplierCost": { "type": "number" },
-        "supplierCurrency": { "type": "string", "enum": ["USD", "KES", "EUR"] },
-        "supplierPaidAmount": { "type": "number" },
-        "fxRateToBase": { "type": "number" },
-        "version": { "type": "number" },
-        "amendmentHistory": { "type": "array" },
-        "signedBy": { "type": "string", "maxLength": 120 },
-        "company": { "type": "string", "maxLength": 120 },
-        "confirmationDate": { "type": "string", "maxLength": 20 },
-        "copyEdition": { "type": "string", "enum": ["WHITE", "BLUE", "YELLOW"] },
-        "linkedInvoiceId": { "type": "string", "maxLength": 128 },
-        "createdBy": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "createdAt": { "type": "string", "format": "date-time" },
-        "updatedAt": { "type": "string", "format": "date-time" }
-      },
-      "required": [
-        "tenantId", "branchCode", "bookingId", "supplierId", "voucherNo", "toRecipient",
-        "unit", "ats", "favourOf", "datesLabel", "actionType", "dateRequiredIn",
-        "dateRequiredOut", "nights", "amendedFromIn", "amendedFromOut",
-        "twinWb", "singleWb", "doubleWb", "tripleWb", "amendedTwinWb", "amendedSingleWb",
-        "amendedDoubleWb", "amendedTripleWb", "chargeAloha", "extrasDirectCash",
-        "mealPlan", "specialRequirementsFlag", "specialRequirements", "requestStatus",
-        "signedBy", "company", "confirmationDate", "copyEdition", "linkedInvoiceId",
-        "createdBy", "createdAt", "updatedAt"
-      ]
+      "required": ["id", "tenantId", "voucherNo", "actionType", "requestStatus"]
     },
     "Payment": {
       "title": "Payment",
-      "description": "Recorded online or manual payment transaction with FX rate, receipt number, reconciliation status, and optional multi-invoice allocations.",
+      "description": "Payment receipt allocated against one or more invoices.",
       "type": "object",
-      "properties": {
-        "tenantId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "invoiceId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "invoiceNo": { "type": "string", "maxLength": 40 },
-        "customerEmail": { "type": "string", "format": "email", "maxLength": 160 },
-        "customerName": { "type": "string", "maxLength": 160 },
-        "amount": { "type": "number" },
-        "currency": { "type": "string", "enum": ["USD", "KES", "EUR"] },
-        "fxRateToBase": { "type": "number" },
-        "paymentDate": { "type": "string", "maxLength": 20 },
-        "receiptNo": { "type": "string", "maxLength": 60 },
-        "reconciled": { "type": "boolean" },
-        "allocations": { "type": "array" },
-        "method": { "type": "string", "enum": ["card", "mpesa", "bank_transfer", "cash"] },
-        "reference": { "type": "string", "maxLength": 120 },
-        "status": { "type": "string", "enum": ["completed", "pending", "failed"] },
-        "paidByUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "createdAt": { "type": "string", "format": "date-time" }
-      },
-      "required": [
-        "tenantId", "invoiceId", "invoiceNo", "customerEmail", "customerName",
-        "amount", "method", "reference", "status", "paidByUid", "createdAt"
-      ]
+      "required": ["id", "tenantId", "amount", "method", "status", "paidByUid"]
     },
     "TripExpense": {
       "title": "TripExpense",
-      "description": "Direct trip operating cost (transport, park fees, guides, accommodation, flights, misc) linked to a booking file.",
+      "description": "Trip cost / supplier expense linked to a booking.",
       "type": "object",
-      "properties": {
-        "tenantId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "bookingId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "bookingRef": { "type": "string", "maxLength": 40 },
-        "supplierId": { "type": "string", "maxLength": 128 },
-        "supplierName": { "type": "string", "maxLength": 160 },
-        "voucherId": { "type": "string", "maxLength": 128 },
-        "category": { "type": "string", "enum": ["Accommodation", "Transport / Fuel", "Park Fees", "Guide / Driver", "Flights / Transfers", "Misc"] },
-        "description": { "type": "string", "maxLength": 240 },
-        "currency": { "type": "string", "enum": ["USD", "KES", "EUR"] },
-        "amount": { "type": "number" },
-        "fxRateToBase": { "type": "number" },
-        "expenseDate": { "type": "string", "maxLength": 20 },
-        "paymentStatus": { "type": "string", "enum": ["unpaid", "paid"] },
-        "reference": { "type": "string", "maxLength": 80 },
-        "createdBy": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "createdAt": { "type": "string", "format": "date-time" },
-        "updatedAt": { "type": "string", "format": "date-time" }
-      },
-      "required": [
-        "tenantId", "bookingId", "bookingRef", "supplierId", "supplierName", "voucherId",
-        "category", "description", "currency", "amount", "fxRateToBase", "expenseDate",
-        "paymentStatus", "reference", "createdBy", "createdAt", "updatedAt"
-      ]
+      "required": ["id", "tenantId", "category", "amount", "currency", "paymentStatus"]
     },
     "LedgerAdjustment": {
       "title": "LedgerAdjustment",
-      "description": "Credit note, refund, amendment/cancellation fee, or supplier settlement entry for AR/AP reconciliation.",
+      "description": "Credit note, refund, fee, or supplier settlement entry.",
       "type": "object",
-      "properties": {
-        "tenantId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "contactId": { "type": "string", "maxLength": 128 },
-        "contactName": { "type": "string", "maxLength": 160 },
-        "contactType": { "type": "string", "enum": ["client", "supplier"] },
-        "bookingId": { "type": "string", "maxLength": 128 },
-        "invoiceId": { "type": "string", "maxLength": 128 },
-        "adjustmentType": { "type": "string", "enum": ["credit_note", "refund", "amendment_fee", "cancellation_fee", "supplier_settlement"] },
-        "reference": { "type": "string", "maxLength": 60 },
-        "currency": { "type": "string", "enum": ["USD", "KES", "EUR"] },
-        "amount": { "type": "number" },
-        "fxRateToBase": { "type": "number" },
-        "issueDate": { "type": "string", "maxLength": 20 },
-        "reason": { "type": "string", "maxLength": 400 },
-        "reconciled": { "type": "boolean" },
-        "createdBy": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "createdAt": { "type": "string", "format": "date-time" }
-      },
-      "required": [
-        "tenantId", "contactId", "contactName", "contactType", "bookingId", "invoiceId",
-        "adjustmentType", "reference", "currency", "amount", "fxRateToBase", "issueDate",
-        "reason", "reconciled", "createdBy", "createdAt"
-      ]
+      "required": ["id", "tenantId", "contactId", "adjustmentType", "amount", "currency"]
     },
     "EmailLog": {
       "title": "EmailLog",
-      "description": "Audit log of automated and manual overdue invoice reminder notifications.",
+      "description": "Audit record of overdue reminder emails sent or queued.",
       "type": "object",
-      "properties": {
-        "tenantId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "invoiceId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "invoiceNo": { "type": "string", "maxLength": 40 },
-        "recipientEmail": { "type": "string", "format": "email", "maxLength": 160 },
-        "subject": { "type": "string", "maxLength": 240 },
-        "bodyPreview": { "type": "string", "maxLength": 2000 },
-        "deliveryMode": { "type": "string", "enum": ["smtp_sent", "outbox_queued", "failed"] },
-        "sentByUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "createdAt": { "type": "string", "format": "date-time" }
-      },
-      "required": [
-        "tenantId", "invoiceId", "invoiceNo", "recipientEmail", "subject",
-        "bodyPreview", "deliveryMode", "sentByUid", "createdAt"
-      ]
+      "required": ["id", "tenantId", "invoiceId", "recipientEmail", "deliveryMode"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable tenant activity audit trail entry.",
+      "type": "object",
+      "required": ["id", "tenantId", "actorUid", "action", "entityType", "summary"]
     },
     "SubscriptionInvoice": {
       "title": "SubscriptionInvoice",
-      "description": "SaaS subscription billing payment record for a tour operator tenant.",
+      "description": "Tenant subscription billing record.",
       "type": "object",
-      "properties": {
-        "tenantId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "plan": { "type": "string", "enum": ["starter", "growth", "enterprise"] },
-        "billingCycle": { "type": "string", "enum": ["monthly", "annual"] },
-        "amount": { "type": "number" },
-        "currency": { "type": "string", "enum": ["USD"] },
-        "method": { "type": "string", "enum": ["card", "mpesa", "bank_transfer"] },
-        "reference": { "type": "string", "maxLength": 120 },
-        "status": { "type": "string", "enum": ["paid", "trialing"] },
-        "paidByUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "createdAt": { "type": "string", "format": "date-time" }
-      },
-      "required": [
-        "tenantId", "plan", "billingCycle", "amount", "currency",
-        "method", "reference", "status", "paidByUid", "createdAt"
-      ]
+      "required": ["id", "tenantId", "plan", "amount", "status"]
     }
   },
   "firestore": {
-    "/tenants/{tenantId}": {
-      "schema": { "$ref": "#/entities/Tenant" },
-      "description": "Multi-tenant Tour Operator businesses."
+    "/platformSettings/{settingId}": {
+      "schema": "PlatformSettings",
+      "description": "Global platform configuration (doc ID: default)."
     },
-    "/tenants/{tenantId}/members/{uid}": {
-      "schema": { "$ref": "#/entities/TenantMember" },
-      "description": "Role-based staff members per business."
+    "/platformPackages/{packageId}": {
+      "schema": "SubscriptionPackage",
+      "description": "Available SaaS subscription packages."
+    },
+    "/subscriptionTransactions/{txId}": {
+      "schema": "SubscriptionTransaction",
+      "description": "Subscription renewal & manual payment transactions."
+    },
+    "/tenants/{tenantId}": {
+      "schema": "Tenant",
+      "description": "Isolated tour agency workspace document."
+    },
+    "/tenants/{tenantId}/members/{memberId}": {
+      "schema": "Member",
+      "description": "Active agency users keyed by Firebase Auth UID."
     },
     "/tenants/{tenantId}/invites/{inviteId}": {
-      "schema": { "$ref": "#/entities/TenantInvite" },
-      "description": "Staff invitations per business."
+      "schema": "Invite",
+      "description": "Pending and accepted email-based invitations."
     },
     "/tenants/{tenantId}/contacts/{contactId}": {
-      "schema": { "$ref": "#/entities/Contact" },
-      "description": "Clients, tour agents, and suppliers with rate cards per business."
+      "schema": "Contact",
+      "description": "Clients and suppliers."
     },
     "/tenants/{tenantId}/bookings/{bookingId}": {
-      "schema": { "$ref": "#/entities/Booking" },
-      "description": "Tour booking files, dispatch, and amendment history per business."
+      "schema": "Booking",
+      "description": "Tour bookings and dispatch assignments."
     },
     "/tenants/{tenantId}/bookingRequests/{requestId}": {
-      "schema": { "$ref": "#/entities/BookingRequest" },
-      "description": "Client portal amendment and cancellation requests awaiting staff review."
+      "schema": "BookingRequest",
+      "description": "Client amendment and cancellation requests."
+    },
+    "/tenants/{tenantId}/lpos/{lpoId}": {
+      "schema": "Lpo",
+      "description": "Local Purchase Orders (supplier POs and client LPOs)."
     },
     "/tenants/{tenantId}/invoices/{invoiceId}": {
-      "schema": { "$ref": "#/entities/Invoice" },
-      "description": "Advance, proforma, and tax invoices per business."
+      "schema": "Invoice",
+      "description": "Advance, Proforma, and Tax invoices."
     },
     "/tenants/{tenantId}/vouchers/{voucherId}": {
-      "schema": { "$ref": "#/entities/Voucher" },
-      "description": "Supplier and hotel reservation vouchers per business."
+      "schema": "Voucher",
+      "description": "Hotel reservation vouchers."
     },
     "/tenants/{tenantId}/payments/{paymentId}": {
-      "schema": { "$ref": "#/entities/Payment" },
-      "description": "Invoice payments, FX rates, receipt numbers, and reconciliation records per business."
+      "schema": "Payment",
+      "description": "Customer payment receipts and invoice allocations."
     },
     "/tenants/{tenantId}/tripExpenses/{expenseId}": {
-      "schema": { "$ref": "#/entities/TripExpense" },
-      "description": "Direct trip operating costs linked to bookings."
+      "schema": "TripExpense",
+      "description": "Direct trip costs and supplier bills."
     },
     "/tenants/{tenantId}/adjustments/{adjustmentId}": {
-      "schema": { "$ref": "#/entities/LedgerAdjustment" },
-      "description": "Credit notes, refunds, cancellation/amendment fees, and supplier settlements."
+      "schema": "LedgerAdjustment",
+      "description": "Credit notes, refunds, fees, and settlements."
     },
     "/tenants/{tenantId}/emailLogs/{logId}": {
-      "schema": { "$ref": "#/entities/EmailLog" },
-      "description": "Overdue invoice email notification audit logs per business."
+      "schema": "EmailLog",
+      "description": "Overdue reminder dispatch history."
     },
-    "/tenants/{tenantId}/subscriptionInvoices/{subPaymentId}": {
-      "schema": { "$ref": "#/entities/SubscriptionInvoice" },
-      "description": "Tenant SaaS subscription billing records."
+    "/tenants/{tenantId}/auditLogs/{logId}": {
+      "schema": "AuditLog",
+      "description": "Append-only operational audit trail."
+    },
+    "/tenants/{tenantId}/subscriptionInvoices/{subInvId}": {
+      "schema": "SubscriptionInvoice",
+      "description": "Per-tenant subscription billing invoices."
     }
   }
 }

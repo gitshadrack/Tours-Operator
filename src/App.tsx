@@ -21,21 +21,23 @@ import {
   Users,
   WifiOff,
 } from 'lucide-react';
+import { onAuthStateChanged } from 'firebase/auth';
 import {
   apiFetchBootstrap,
   apiFetchLiveFxRates,
   apiRestoreSession,
   apiSendOverdueEmail,
+  apiSignOut,
   apiStopImpersonation,
   AuthResponse,
   clearOfflineSnapshot,
-  getAuthToken,
   LiveFxRatesResponse,
   loadOfflineSnapshot,
   setAuthToken,
   setOnUnauthorizedHandler,
   SubscriptionStateInfo,
 } from './api/client';
+import { auth } from './firebase';
 import { AppLaunchLoader } from './components/AppLaunchLoader';
 import { DashboardView } from './components/DashboardView';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -144,7 +146,7 @@ function AppShell() {
   const [liveFxInfo, setLiveFxInfo] = useState<LiveFxRatesResponse | null>(null);
   const [fxRefreshing, setFxRefreshing] = useState(false);
   const [loadingWorkspace, setLoadingWorkspace] = useState(false);
-  const [restoringSession, setRestoringSession] = useState<boolean>(() => Boolean(getAuthToken()));
+  const [restoringSession, setRestoringSession] = useState<boolean>(true);
   const [bootLoaderActive, setBootLoaderActive] = useState(true);
   const [bootLoaderExiting, setBootLoaderExiting] = useState(false);
   const [loginLoaderActive, setLoginLoaderActive] = useState(false);
@@ -388,6 +390,7 @@ function AppShell() {
 
   const handleSignOut = useCallback(() => {
     setSessionNotice(null);
+    void apiSignOut().catch(() => undefined);
     clearWorkspaceState();
   }, [clearWorkspaceState]);
 
@@ -400,41 +403,52 @@ function AppShell() {
   }, [clearWorkspaceState]);
 
   useEffect(() => {
-    const existingToken = getAuthToken();
-    if (!existingToken) {
-      setRestoringSession(false);
-      return;
-    }
     let cancelled = false;
-    apiRestoreSession()
-      .then(async (auth) => {
-        if (!cancelled) {
-          await handleAuthSuccess(auth, { showLoginLoader: false });
-        }
-      })
-      .catch((err) => {
-        if (!cancelled) {
-          const isOfflineErr =
-            (typeof navigator !== 'undefined' && !navigator.onLine) || err instanceof TypeError;
-          if (isOfflineErr) {
-            const cached = loadOfflineSnapshot();
-            if (cached) {
-              applyBootstrapData(cached.data);
-              setOfflineCachedAt(cached.cachedAt);
-              setActiveSection(cached.data.user.role === 'client' ? 'portal' : 'dashboard');
+    let initialResolved = false;
+    const unsubscribe = onAuthStateChanged(auth, (fbUser) => {
+      if (cancelled || initialResolved) return;
+      initialResolved = true;
+      if (!fbUser) {
+        setRestoringSession(false);
+        return;
+      }
+      if (!fbUser.emailVerified) {
+        setRestoringSession(false);
+        return;
+      }
+      apiRestoreSession()
+        .then(async (authRes) => {
+          if (!cancelled) {
+            await handleAuthSuccess(authRes, { showLoginLoader: false });
+          }
+        })
+        .catch((err) => {
+          if (!cancelled) {
+            const msg = err instanceof Error ? err.message : '';
+            if (msg === 'NO_WORKSPACE') {
               return;
             }
+            const isOfflineErr =
+              (typeof navigator !== 'undefined' && !navigator.onLine) || err instanceof TypeError;
+            if (isOfflineErr) {
+              const cached = loadOfflineSnapshot();
+              if (cached) {
+                applyBootstrapData(cached.data);
+                setOfflineCachedAt(cached.cachedAt);
+                setActiveSection(cached.data.user.role === 'client' ? 'portal' : 'dashboard');
+              }
+            }
           }
-          setAuthToken(null);
-        }
-      })
-      .finally(() => {
-        if (!cancelled) {
-          setRestoringSession(false);
-        }
-      });
+        })
+        .finally(() => {
+          if (!cancelled) {
+            setRestoringSession(false);
+          }
+        });
+    });
     return () => {
       cancelled = true;
+      unsubscribe();
     };
   }, [handleAuthSuccess, applyBootstrapData]);
 
