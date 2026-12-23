@@ -246,6 +246,10 @@ function normalizeDoc<T>(id: string, data: DocumentData): T {
   const norm = normalizeValue(data) as Record<string, unknown>;
   if (!norm.id) norm.id = id;
   if (typeof norm.role === 'string' && ('uid' in norm || 'email' in norm || 'username' in norm)) {
+    const rawRole = norm.role.trim().toLowerCase();
+    if (rawRole === 'owner') {
+      norm.role = 'admin';
+    }
     const role = (norm.role as UserRole) || 'reservations';
     if (!Array.isArray(norm.allowedUnitCodes) || norm.allowedUnitCodes.length === 0) {
       norm.allowedUnitCodes = ['ALL'];
@@ -253,7 +257,16 @@ function normalizeDoc<T>(id: string, data: DocumentData): T {
     if (!Array.isArray(norm.permissions) || norm.permissions.length === 0) {
       norm.permissions = DEFAULT_ROLE_PERMISSIONS[role] || ['dashboard'];
     }
-    if (typeof norm.isActive !== 'boolean') norm.isActive = true;
+    if (typeof norm.isActive !== 'boolean') {
+      const legacyStatus = String(norm.status || '').trim().toLowerCase();
+      norm.isActive =
+        norm.active === false ||
+        legacyStatus === 'inactive' ||
+        legacyStatus === 'disabled' ||
+        legacyStatus === 'suspended'
+          ? false
+          : true;
+    }
     if (typeof norm.defaultUnitCode !== 'string' || !norm.defaultUnitCode) norm.defaultUnitCode = 'HQ';
     if (typeof norm.displayName !== 'string' || !norm.displayName) {
       norm.displayName = String(norm.username || norm.email || 'User');
@@ -666,6 +679,7 @@ export interface BootstrapResponse {
   adjustments: LedgerAdjustment[];
   emailLogs: EmailLog[];
   users: ErpUser[];
+  loadWarnings?: string[];
 }
 
 export interface CreateUserPayload {
@@ -1297,13 +1311,34 @@ export async function apiRestoreSession(): Promise<AuthResponse> {
 }
 
 // --- Bootstrap (Loads Entire Active Tenant From Firestore) ---
-async function readSubcollection<T>(tenantId: string, subName: string, extraConstraints: ReturnType<typeof where>[] = []): Promise<T[]> {
-  try {
+async function readSubcollection<T>(
+  tenantId: string,
+  subName: string,
+  extraConstraints: ReturnType<typeof where>[] = [],
+  warnings?: string[]
+): Promise<T[]> {
+  const runQuery = async () => {
     const q = query(collection(db, 'tenants', tenantId, subName), ...extraConstraints, limit(QUERY_LIMIT));
     const snap = await getDocs(q);
     return snap.docs.map((d) => normalizeDoc<T>(d.id, d.data()));
+  };
+  try {
+    return await runQuery();
   } catch (err) {
+    if (isPermissionDeniedError(err) && auth.currentUser) {
+      try {
+        await auth.currentUser.getIdToken(true);
+        return await runQuery();
+      } catch (retryErr) {
+        const msg = retryErr instanceof Error ? retryErr.message : String(retryErr);
+        console.warn(`Failed reading ${tenantId}/${subName}:`, retryErr);
+        warnings?.push(`${subName}: ${msg}`);
+        return [];
+      }
+    }
+    const msg = err instanceof Error ? err.message : String(err);
     console.warn(`Failed reading ${tenantId}/${subName}:`, err);
+    warnings?.push(`${subName}: ${msg}`);
     return [];
   }
 }
@@ -1335,7 +1370,10 @@ export async function apiFetchBootstrap(): Promise<BootstrapResponse> {
       defaultUnitCode: tenant.businessUnits[0]?.code || 'HQ',
     };
   } else if (memberSnap.exists()) {
-    currentUser = normalizeDoc<ErpUser>(memberSnap.id, memberSnap.data());
+    currentUser = {
+      ...normalizeDoc<ErpUser>(memberSnap.id, memberSnap.data()),
+      isSuperadmin: isSuper,
+    };
   } else if (isSuper) {
     currentUser = {
       ...makeSuperadminUser(fbUser),
@@ -1364,6 +1402,17 @@ export async function apiFetchBootstrap(): Promise<BootstrapResponse> {
   let users: ErpUser[] = [];
   let myTransactions: SubscriptionTransaction[] = [];
 
+  const loadWarnings: string[] = [];
+  if (!isSuper && currentUser.isActive === false) {
+    loadWarnings.push(
+      `Your member account (${currentUser.email || fbUser.email}) is marked inactive in workspace "${tenantId}". Ask a workspace admin to reactivate your user account.`
+    );
+  } else if (!isSuper && currentUser.role === 'superadmin') {
+    loadWarnings.push(
+      `Your member record in "${tenantId}" still has role "superadmin", which is blocked by workspace security rules for non-superadmin emails. Ask ${SUPERADMIN_EMAIL} to change your role to "admin" (or another staff role) in User Management.`
+    );
+  }
+
   if (isClient) {
     const emailLower = (currentUser.email || '').toLowerCase();
     const clientFilter = currentUser.contactId
@@ -1374,11 +1423,13 @@ export async function apiFetchBootstrap(): Promise<BootstrapResponse> {
       : [where('clientEmail', '==', emailLower)];
 
     const [cList, bList, brList, iList, pList] = await Promise.all([
-      currentUser.contactId ? readSubcollection<Contact>(tenantId, 'contacts', [where('id', '==', currentUser.contactId)]) : Promise.resolve([]),
-      readSubcollection<Booking>(tenantId, 'bookings', bookingFilter),
-      readSubcollection<BookingRequest>(tenantId, 'bookingRequests', [where('requestedByUid', '==', fbUser.uid)]),
-      readSubcollection<Invoice>(tenantId, 'invoices', clientFilter),
-      readSubcollection<Payment>(tenantId, 'payments', [where('customerEmail', '==', emailLower)]),
+      currentUser.contactId
+        ? readSubcollection<Contact>(tenantId, 'contacts', [where('id', '==', currentUser.contactId)], loadWarnings)
+        : Promise.resolve([]),
+      readSubcollection<Booking>(tenantId, 'bookings', bookingFilter, loadWarnings),
+      readSubcollection<BookingRequest>(tenantId, 'bookingRequests', [where('requestedByUid', '==', fbUser.uid)], loadWarnings),
+      readSubcollection<Invoice>(tenantId, 'invoices', clientFilter, loadWarnings),
+      readSubcollection<Payment>(tenantId, 'payments', [where('customerEmail', '==', emailLower)], loadWarnings),
     ]);
     contacts = cList;
     bookings = bList;
@@ -1387,6 +1438,7 @@ export async function apiFetchBootstrap(): Promise<BootstrapResponse> {
     payments = pList;
     users = [currentUser];
   } else {
+    const canListInvites = isSuper || currentUser.role === 'admin';
     const [
       cList,
       bList,
@@ -1402,18 +1454,20 @@ export async function apiFetchBootstrap(): Promise<BootstrapResponse> {
       invList,
       txSnap,
     ] = await Promise.all([
-      readSubcollection<Contact>(tenantId, 'contacts'),
-      readSubcollection<Booking>(tenantId, 'bookings'),
-      readSubcollection<BookingRequest>(tenantId, 'bookingRequests'),
-      readSubcollection<LocalPurchaseOrder>(tenantId, 'lpos'),
-      readSubcollection<Invoice>(tenantId, 'invoices'),
-      readSubcollection<Voucher>(tenantId, 'vouchers'),
-      readSubcollection<Payment>(tenantId, 'payments'),
-      readSubcollection<TripExpense>(tenantId, 'tripExpenses'),
-      readSubcollection<LedgerAdjustment>(tenantId, 'adjustments'),
-      readSubcollection<EmailLog>(tenantId, 'emailLogs'),
-      readSubcollection<ErpUser>(tenantId, 'members'),
-      readSubcollection<PendingWorkspaceInvite>(tenantId, 'invites'),
+      readSubcollection<Contact>(tenantId, 'contacts', [], loadWarnings),
+      readSubcollection<Booking>(tenantId, 'bookings', [], loadWarnings),
+      readSubcollection<BookingRequest>(tenantId, 'bookingRequests', [], loadWarnings),
+      readSubcollection<LocalPurchaseOrder>(tenantId, 'lpos', [], loadWarnings),
+      readSubcollection<Invoice>(tenantId, 'invoices', [], loadWarnings),
+      readSubcollection<Voucher>(tenantId, 'vouchers', [], loadWarnings),
+      readSubcollection<Payment>(tenantId, 'payments', [], loadWarnings),
+      readSubcollection<TripExpense>(tenantId, 'tripExpenses', [], loadWarnings),
+      readSubcollection<LedgerAdjustment>(tenantId, 'adjustments', [], loadWarnings),
+      readSubcollection<EmailLog>(tenantId, 'emailLogs', [], loadWarnings),
+      readSubcollection<ErpUser>(tenantId, 'members', [], loadWarnings),
+      canListInvites
+        ? readSubcollection<PendingWorkspaceInvite>(tenantId, 'invites', [], loadWarnings)
+        : Promise.resolve([]),
       getDocs(query(collection(db, 'subscriptionTransactions'), where('tenantId', '==', tenantId), limit(100))).catch(
         () => null
       ),
@@ -1475,8 +1529,11 @@ export async function apiFetchBootstrap(): Promise<BootstrapResponse> {
     adjustments,
     emailLogs,
     users,
+    loadWarnings,
   };
-  saveOfflineSnapshot(response);
+  if (loadWarnings.length === 0) {
+    saveOfflineSnapshot(response);
+  }
   return response;
 }
 

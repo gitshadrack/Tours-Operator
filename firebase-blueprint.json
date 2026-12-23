@@ -119,7 +119,7 @@
         "displayName": { "type": "string", "maxLength": 160 },
         "email": { "type": "string", "maxLength": 160 },
         "username": { "type": "string", "maxLength": 80 },
-        "role": { "type": "string", "enum": ["superadmin", "admin", "reservations", "accounts", "driver_guide", "client", "custom"] },
+        "role": { "type": "string", "enum": ["superadmin", "owner", "admin", "reservations", "accounts", "driver_guide", "client", "custom"] },
         "customRoleName": { "type": "string", "maxLength": 80 },
         "permissions": { "type": "array", "maxItems": 20 },
         "allowedUnitCodes": { "type": "array", "maxItems": 30 },

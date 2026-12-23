@@ -1,5 +1,6 @@
 import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Building2,
   CalendarDays,
   ChevronDown,
@@ -159,6 +160,7 @@ function AppShell() {
   const manualSignOutRef = useRef(false);
   const hasActiveUserRef = useRef(false);
   const [sessionNotice, setSessionNotice] = useState<string | null>(null);
+  const [loadWarnings, setLoadWarnings] = useState<string[]>([]);
   const [offlineCachedAt, setOfflineCachedAt] = useState<string | null>(null);
   const [registeringNewBusiness, setRegisteringNewBusiness] = useState(false);
 
@@ -241,6 +243,7 @@ function AppShell() {
     setAdjustments(data.adjustments);
     setEmailLogs(data.emailLogs);
     setTenantUsers(data.users);
+    setLoadWarnings(data.loadWarnings || []);
   }, []);
 
   const refreshBootstrap = useCallback(async () => {
@@ -397,6 +400,7 @@ function AppShell() {
     setAdjustments([]);
     setEmailLogs([]);
     setTenantUsers([]);
+    setLoadWarnings([]);
     setOfflineCachedAt(null);
     clearOfflineSnapshot();
     setRegisteringNewBusiness(false);
@@ -1198,6 +1202,44 @@ function AppShell() {
         </header>
 
         <main className="flex-1 p-6 max-w-[1440px] w-full mx-auto space-y-5">
+          {loadWarnings.length > 0 && (
+            <div className="no-print bg-rose-50 border border-rose-200 rounded-lg px-4 py-3 text-xs text-rose-950 space-y-2">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 text-rose-700 shrink-0 mt-0.5" />
+                  <div className="space-y-1">
+                    <div className="font-semibold">
+                      Could not load some workspace data from Firestore
+                    </div>
+                    <div className="text-rose-800">
+                      Workspace: <span className="font-mono-nums font-medium">{activeTenant.id}</span> · Signed in:{' '}
+                      <span className="font-medium">{auth.currentUser?.email || currentUser.email}</span> · Role:{' '}
+                      <span className="font-mono-nums font-medium">{currentUser.role}</span> · Active:{' '}
+                      <span className="font-medium">{currentUser.isActive === false ? 'No' : 'Yes'}</span> · Verified:{' '}
+                      <span className="font-medium">{auth.currentUser?.emailVerified ? 'Yes' : 'No'}</span>
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void refreshBootstrap()}
+                  className="px-2.5 py-1 font-semibold border border-rose-300 bg-white text-rose-900 rounded hover:bg-rose-100 whitespace-nowrap"
+                >
+                  Retry Sync
+                </button>
+              </div>
+              <ul className="list-disc list-inside space-y-0.5 text-[11px] font-mono-nums text-rose-900 pl-6">
+                {loadWarnings.slice(0, 6).map((w, idx) => (
+                  <li key={`${idx}-${w.slice(0, 24)}`} className="break-words">
+                    {w}
+                  </li>
+                ))}
+                {loadWarnings.length > 6 && (
+                  <li>…and {loadWarnings.length - 6} more collection(s) failed to load.</li>
+                )}
+              </ul>
+            </div>
+          )}
           {offlineCachedAt && (
             <div className="no-print bg-amber-50 border border-amber-200 rounded-lg px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs text-amber-950">
               <div className="inline-flex items-center gap-2">

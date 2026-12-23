@@ -27,10 +27,19 @@ service cloud.firestore {
       return /databases/$(database)/documents/tenants/$(tenantId)/members/$(request.auth.uid);
     }
 
+    function isMemberActive(data) {
+      return (('isActive' in data) && data.isActive == true)
+        || (
+          !('isActive' in data)
+          && (!('active' in data) || data.active == true)
+          && (!('status' in data) || !(data.status in ['inactive', 'disabled', 'suspended']))
+        );
+    }
+
     function isMember(tenantId) {
       return isVerified()
         && exists(memberPath(tenantId))
-        && get(memberPath(tenantId)).data.isActive == true;
+        && isMemberActive(memberData(tenantId));
     }
 
     function memberData(tenantId) {
@@ -43,22 +52,22 @@ service cloud.firestore {
 
     function isStaff(tenantId) {
       return isSuperAdmin()
-        || (isMember(tenantId) && memberRole(tenantId) in ['admin', 'reservations', 'accounts', 'driver_guide', 'custom']);
+        || (isMember(tenantId) && memberRole(tenantId) in ['owner', 'admin', 'reservations', 'accounts', 'driver_guide', 'custom']);
     }
 
     function isTenantAdmin(tenantId) {
       return isSuperAdmin()
-        || (isMember(tenantId) && memberRole(tenantId) == 'admin');
+        || (isMember(tenantId) && memberRole(tenantId) in ['owner', 'admin']);
     }
 
     function isFinanceRole(tenantId) {
       return isSuperAdmin()
-        || (isMember(tenantId) && memberRole(tenantId) in ['admin', 'accounts']);
+        || (isMember(tenantId) && memberRole(tenantId) in ['owner', 'admin', 'accounts']);
     }
 
     function isReservationsOrAdmin(tenantId) {
       return isSuperAdmin()
-        || (isMember(tenantId) && memberRole(tenantId) in ['admin', 'reservations', 'custom']);
+        || (isMember(tenantId) && memberRole(tenantId) in ['owner', 'admin', 'reservations', 'custom']);
     }
 
     function isClientOf(tenantId, data) {
@@ -193,7 +202,7 @@ service cloud.firestore {
         && d.tenantId == tenantId
         && isStrMax(d, 'email', 160)
         && isStrMax(d, 'username', 80)
-        && d.role in ['superadmin', 'admin', 'reservations', 'accounts', 'driver_guide', 'client', 'custom']
+        && d.role in ['superadmin', 'owner', 'admin', 'reservations', 'accounts', 'driver_guide', 'client', 'custom']
         && d.isActive is bool
         && isOptStrMax(d, 'displayName', 160)
         && isOptStrMax(d, 'firstName', 100)
@@ -439,7 +448,7 @@ service cloud.firestore {
             isSuperAdmin()
             || (
               isTenantAdmin(tenantId)
-              && request.resource.data.role != 'superadmin'
+              && !(request.resource.data.role in ['superadmin', 'owner'])
             )
             || (
               isVerified()
@@ -473,6 +482,7 @@ service cloud.firestore {
               isTenantAdmin(tenantId)
               && request.resource.data.role != 'superadmin'
               && resource.data.role != 'superadmin'
+              && (request.resource.data.role != 'owner' || resource.data.role == 'owner')
             )
             || (
               isVerified()
