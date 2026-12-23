@@ -156,7 +156,7 @@ service cloud.firestore {
         && isStrMax(d, 'name', 160) && d.name.size() >= 1
         && isValidCurrency(d.currency)
         && d.isActive is bool
-        && d.subscriptionStatus in ['Active', 'Trial', 'Expired', 'Waiting Approval', 'Inactive']
+        && d.subscriptionStatus in ['Active', 'Trial', 'Expired', 'Waiting Approval', 'Inactive', 'trialing', 'paid']
         && isStrMax(d, 'ownerUid', 128)
         && isStrMax(d, 'ownerEmail', 160)
         && (!('logoUrl' in d) || isValidLogoUrl(d.logoUrl))

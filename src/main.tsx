@@ -6,7 +6,7 @@ import './index.css';
 
 initPWAInstallListener();
 
-if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
+if (import.meta.env.PROD && typeof window !== 'undefined' && 'serviceWorker' in navigator) {
   registerSW({immediate: true});
 }
 

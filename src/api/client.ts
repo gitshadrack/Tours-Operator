@@ -279,6 +279,18 @@ function normalizeDoc<T>(id: string, data: DocumentData): T {
     if (typeof norm.packageName !== 'string' || !norm.packageName) {
       norm.packageName = String(norm.plan || norm.packageId || '');
     }
+    const rawSubStatus = String(norm.subscriptionStatus || '').trim().toLowerCase();
+    if (rawSubStatus === 'trialing' || rawSubStatus === 'trial') {
+      norm.subscriptionStatus = 'Trial';
+    } else if (rawSubStatus === 'paid' || rawSubStatus === 'active') {
+      norm.subscriptionStatus = 'Active';
+    } else if (rawSubStatus === 'waiting approval' || rawSubStatus === 'pending') {
+      norm.subscriptionStatus = 'Waiting Approval';
+    } else if (rawSubStatus === 'expired') {
+      norm.subscriptionStatus = 'Expired';
+    } else if (rawSubStatus === 'inactive') {
+      norm.subscriptionStatus = 'Inactive';
+    }
   }
   return norm as T;
 }
@@ -414,24 +426,25 @@ function computeSubscriptionState(tenant: Tenant, graceDays = 3): SubscriptionSt
   }
   const today = new Date().toISOString().slice(0, 10);
   const status = String(tenant.subscriptionStatus || '').trim().toLowerCase();
-  if (status === 'waiting approval') {
+  if (status === 'waiting approval' || status === 'pending') {
     return { effectiveStatus: 'Waiting Approval', isLocked: false };
   }
-  if (status === 'trial') {
-    if (tenant.trialEndsAt && tenant.trialEndsAt.slice(0, 10) < today) {
-      const graceEnd = new Date(`${tenant.trialEndsAt.slice(0, 10)}T00:00:00Z`);
+  if (status === 'trial' || status === 'trialing') {
+    const trialEnd = tenant.trialEndsAt || tenant.currentPeriodEnd;
+    if (trialEnd && trialEnd.slice(0, 10) < today) {
+      const graceEnd = new Date(`${trialEnd.slice(0, 10)}T00:00:00Z`);
       graceEnd.setUTCDate(graceEnd.getUTCDate() + Math.max(0, graceDays));
       if (new Date() > graceEnd) {
         return {
           effectiveStatus: 'Expired',
           isLocked: true,
-          lockReason: `Trial period ended on ${tenant.trialEndsAt.slice(0, 10)}. Please renew to continue.`,
+          lockReason: `Trial period ended on ${trialEnd.slice(0, 10)}. Please renew to continue.`,
         };
       }
     }
     return { effectiveStatus: 'Trial', isLocked: false };
   }
-  if (status === 'active') {
+  if (status === 'active' || status === 'paid') {
     if (tenant.currentPeriodEnd && tenant.currentPeriodEnd.slice(0, 10) < today) {
       const graceEnd = new Date(`${tenant.currentPeriodEnd.slice(0, 10)}T00:00:00Z`);
       graceEnd.setUTCDate(graceEnd.getUTCDate() + Math.max(0, graceDays));
@@ -582,6 +595,10 @@ function formatAuthError(err: unknown): string {
   }
   if (code === 'auth/too-many-requests') {
     return 'Too many failed attempts. Please wait a moment and try again.';
+  }
+  if (code === 'auth/unauthorized-domain') {
+    const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
+    return `This domain ("${host}") is not yet authorized in Firebase Authentication. Add "${host}" under Firebase Console → Authentication → Settings → Authorized domains, then try signing in again.`;
   }
   if (code === 'auth/network-request-failed') {
     return 'Network error while reaching Firebase Authentication.';
