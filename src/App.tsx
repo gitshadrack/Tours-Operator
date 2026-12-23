@@ -352,8 +352,17 @@ function AppShell() {
   }, [currentUser, activeTenant?.id, activeTenant?.currency, refreshLiveFx]);
 
   const handleStopImpersonation = useCallback(async () => {
-    const auth = await apiStopImpersonation();
-    await handleAuthSuccess(auth, { showLoginLoader: false });
+    try {
+      const authRes = await apiStopImpersonation();
+      await handleAuthSuccess(authRes, { showLoginLoader: false });
+    } catch (err) {
+      setImpersonatedBy(null);
+      setSessionNotice(
+        err instanceof Error
+          ? err.message
+          : 'Only the verified platform superadmin account can access the platform console.'
+      );
+    }
   }, [handleAuthSuccess]);
 
   const clearWorkspaceState = useCallback(() => {
@@ -638,8 +647,13 @@ function AppShell() {
     return activeLoaderOverlay;
   }
 
+  const isVerifiedSuperadmin = Boolean(
+    auth.currentUser?.emailVerified &&
+      auth.currentUser.email?.toLowerCase() === SUPERADMIN_EMAIL
+  );
+
   // Platform Superadmin Gate -> Multi-Tenant Business Registration & Subscription Enforcement Console
-  if (currentUser.role === 'superadmin') {
+  if (currentUser.role === 'superadmin' && isVerifiedSuperadmin) {
     return (
       <>
         <Suspense fallback={<WorkspaceSuspenseFallback />}>
@@ -657,11 +671,7 @@ function AppShell() {
 
   // Subscription Expiry / Deactivation Lockout Gate
   if (subscriptionState?.isLocked && platformSettings) {
-    const canReturnToSuperadmin = Boolean(
-      impersonatedBy ||
-      currentUser?.isSuperadmin ||
-      (auth.currentUser?.emailVerified && auth.currentUser.email?.toLowerCase() === SUPERADMIN_EMAIL)
-    );
+    const canReturnToSuperadmin = isVerifiedSuperadmin;
     return (
       <>
         <Suspense fallback={<WorkspaceSuspenseFallback />}>
@@ -697,7 +707,7 @@ function AppShell() {
   if (currentUser.role === 'client') {
     return (
       <div className="min-h-screen bg-stone-50">
-        {impersonatedBy && (
+        {impersonatedBy && isVerifiedSuperadmin && (
           <div className="no-print bg-slate-950 text-white px-6 py-2 flex flex-wrap items-center justify-between gap-3 text-xs border-b border-slate-800">
             <div>
               Impersonating <span className="font-semibold text-emerald-400">{activeTenant.name}</span> as{' '}
@@ -808,10 +818,7 @@ function AppShell() {
       : ROLE_LABELS[activeRole];
 
   const isSidebarCollapsed = sidebarCollapsed && !mobileMenuOpen;
-  const isPlatformOwner = Boolean(
-    currentUser?.isSuperadmin ||
-      (auth.currentUser?.emailVerified && auth.currentUser.email?.toLowerCase() === SUPERADMIN_EMAIL)
-  );
+  const isPlatformOwner = isVerifiedSuperadmin;
 
   return (
     <div className="min-h-screen bg-stone-50 flex">
@@ -1076,7 +1083,7 @@ function AppShell() {
           if (mobileMenuOpen) setMobileMenuOpen(false);
         }}
       >
-        {impersonatedBy && (
+        {impersonatedBy && isVerifiedSuperadmin && (
           <div className="no-print bg-slate-950 text-white px-6 py-2 flex flex-wrap items-center justify-between gap-3 text-xs border-b border-slate-800 shrink-0">
             <div>
               Impersonating <span className="font-semibold text-emerald-400">{activeTenant.name}</span> as{' '}

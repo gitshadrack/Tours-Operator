@@ -890,7 +890,7 @@ export async function apiDiscoverWorkspaces(
         if (tSnap.exists()) {
           memberships.push({
             tenant: normalizeDoc<Tenant>(tSnap.id, tSnap.data()),
-            user: member,
+            user: { ...member, isSuperadmin },
           });
         }
       } catch {
@@ -1213,7 +1213,10 @@ export async function apiEnterTenantWorkspace(tenantId: string): Promise<AuthRes
   const tenant = normalizeDoc<Tenant>(tenantSnap.id, tenantSnap.data());
   let user: ErpUser;
   if (memberSnap.exists()) {
-    user = normalizeDoc<ErpUser>(memberSnap.id, memberSnap.data());
+    user = {
+      ...normalizeDoc<ErpUser>(memberSnap.id, memberSnap.data()),
+      isSuperadmin: isCurrentUserSuperadmin(),
+    };
     await updateDoc(doc(db, 'tenants', tenantId, 'members', fbUser.uid), {
       lastLoginAt: new Date().toISOString(),
       updatedAt: serverTimestamp(),
@@ -1235,10 +1238,10 @@ export async function apiEnterTenantWorkspace(tenantId: string): Promise<AuthRes
 
 export async function apiStopImpersonation(): Promise<AuthResponse> {
   const fbUser = requireSignedInVerified();
-  clearActiveTenantSelection();
   if (!isCurrentUserSuperadmin()) {
     throw new Error('Only superadmin can return to the platform console.');
   }
+  clearActiveTenantSelection();
   return {
     token: fbUser.uid,
     user: makeSuperadminUser(fbUser),
