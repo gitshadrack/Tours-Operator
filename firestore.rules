@@ -162,6 +162,16 @@ service cloud.firestore {
         && isOptStrMax(d, 'paymentTransactionRef', 120);
     }
 
+    function isValidAppearance(a) {
+      return a is map
+        && a.keys().hasOnly(['palette', 'fontFamily', 'fontSize', 'fontStyle', 'iconStyle'])
+        && (!('palette' in a) || a.palette in ['emerald', 'ocean', 'slate', 'terracotta', 'amber', 'plum'])
+        && (!('fontFamily' in a) || a.fontFamily in ['modern', 'clean', 'humanist', 'classic', 'editorial'])
+        && (!('fontSize' in a) || a.fontSize in ['compact', 'normal', 'comfortable'])
+        && (!('fontStyle' in a) || a.fontStyle in ['regular', 'crisp', 'bold'])
+        && (!('iconStyle' in a) || a.iconStyle in ['thin', 'standard', 'bold', 'tinted']);
+    }
+
     function isValidTenant(d, tenantId) {
       return d.id == tenantId
         && isStrMax(d, 'name', 160) && d.name.size() >= 1
@@ -178,7 +188,8 @@ service cloud.firestore {
         && isOptStrMax(d, 'email', 160)
         && isOptStrMax(d, 'taxPin', 80)
         && isOptStrMax(d, 'defaultClause', 1500)
-        && (!('businessUnits' in d) || (d.businessUnits is list && d.businessUnits.size() <= 30));
+        && (!('businessUnits' in d) || (d.businessUnits is list && d.businessUnits.size() <= 30))
+        && (!('appearance' in d) || isValidAppearance(d.appearance));
     }
 
     function tenantBillingUnchanged() {

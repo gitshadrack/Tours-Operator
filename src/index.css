@@ -21,6 +21,71 @@
     font-family: var(--font-mono);
     font-variant-numeric: tabular-nums;
   }
+
+  html[data-font-size="compact"] {
+    font-size: 15px;
+  }
+
+  html[data-font-size="normal"] {
+    font-size: 16px;
+  }
+
+  html[data-font-size="comfortable"] {
+    font-size: 17px;
+  }
+
+  html[data-font-style="crisp"] h1,
+  html[data-font-style="crisp"] h2,
+  html[data-font-style="crisp"] h3,
+  html[data-font-style="crisp"] .font-display {
+    letter-spacing: -0.025em;
+  }
+
+  html[data-font-style="bold"] h1,
+  html[data-font-style="bold"] h2,
+  html[data-font-style="bold"] h3,
+  html[data-font-style="bold"] .font-display {
+    font-weight: 700;
+    letter-spacing: -0.015em;
+  }
+
+  html[data-icon-style="thin"] svg.lucide {
+    stroke-width: 1.4;
+  }
+
+  html[data-icon-style="standard"] svg.lucide {
+    stroke-width: 2;
+  }
+
+  html[data-icon-style="bold"] svg.lucide {
+    stroke-width: 2.55;
+  }
+
+  html[data-icon-style="tinted"] svg.lucide.text-slate-400,
+  html[data-icon-style="tinted"] svg.lucide.text-slate-500,
+  html[data-icon-style="tinted"] svg.lucide.text-slate-600 {
+    color: var(--color-emerald-600);
+  }
+
+  .font-preview-modern {
+    font-family: 'Plus Jakarta Sans', system-ui, sans-serif;
+  }
+
+  .font-preview-clean {
+    font-family: 'Inter', system-ui, sans-serif;
+  }
+
+  .font-preview-humanist {
+    font-family: 'Outfit', system-ui, sans-serif;
+  }
+
+  .font-preview-classic {
+    font-family: Georgia, 'Times New Roman', serif;
+  }
+
+  .font-preview-editorial {
+    font-family: 'Playfair Display', Georgia, serif;
+  }
 }
 
 @keyframes loader-spin-cw {

@@ -20,6 +20,7 @@ import {
   type Voucher,
 } from '../types';
 import type { AuthResponse, BootstrapResponse, CreateUserPayload, UpdateUserPayload } from './client';
+import { normalizeAppearance } from '../utils/theme';
 
 const DEMO_MODE_KEY = 'tour_erp_demo_mode_active';
 export const DEMO_TENANT_ID = 'demo_safari';
@@ -1085,9 +1086,16 @@ function pushDemoAudit(s: DemoStore, action: AuditLogEntry['action'], entityType
 
 export function demoUpdateTenant(payload: Record<string, unknown>): { tenant: Tenant } {
   const s = getStore();
+  const nextPayload =
+    payload.appearance && typeof payload.appearance === 'object'
+      ? {
+          ...payload,
+          appearance: normalizeAppearance(payload.appearance as Record<string, unknown>),
+        }
+      : payload;
   s.tenant = {
     ...s.tenant,
-    ...payload,
+    ...nextPayload,
     id: DEMO_TENANT_ID,
   } as Tenant;
   pushDemoAudit(s, 'settings', 'tenant', DEMO_TENANT_ID, 'Updated demo agency settings (in-memory only).');

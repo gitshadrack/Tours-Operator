@@ -30,6 +30,7 @@ import {
   type DocumentData,
 } from 'firebase/firestore';
 import { auth, db, handleFirestoreError, OperationType } from '../firebase';
+import { normalizeAppearance } from '../utils/theme';
 import {
   demoCreateDoc,
   demoCreateUser,
@@ -1629,6 +1630,9 @@ export async function apiUpdateTenant(payload: Record<string, unknown>): Promise
   }
   if (payload.overdueReminderSettings && typeof payload.overdueReminderSettings === 'object') {
     allowedUpdates.overdueReminderSettings = payload.overdueReminderSettings;
+  }
+  if (payload.appearance && typeof payload.appearance === 'object') {
+    allowedUpdates.appearance = normalizeAppearance(payload.appearance as Record<string, unknown>);
   }
 
   try {

@@ -107,6 +107,16 @@
         "enabledModules": { "type": "object" },
         "documentNumbering": { "type": "object" },
         "overdueReminderSettings": { "type": "object" },
+        "appearance": {
+          "type": "object",
+          "properties": {
+            "palette": { "type": "string", "enum": ["emerald", "ocean", "slate", "terracotta", "amber", "plum"] },
+            "fontFamily": { "type": "string", "enum": ["modern", "clean", "humanist", "classic", "editorial"] },
+            "fontSize": { "type": "string", "enum": ["compact", "normal", "comfortable"] },
+            "fontStyle": { "type": "string", "enum": ["regular", "crisp", "bold"] },
+            "iconStyle": { "type": "string", "enum": ["thin", "standard", "bold", "tinted"] }
+          }
+        },
         "trialEndsAt": { "type": "string", "maxLength": 40 },
         "currentPeriodEnd": { "type": "string", "maxLength": 40 },
         "ownerUid": { "type": "string", "maxLength": 128 },

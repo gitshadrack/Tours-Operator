@@ -41,6 +41,7 @@ import {
   Tenant,
 } from '../types';
 import { getTenantLogoPath } from '../utils/pdfExport';
+import { WorkspaceAppearancePanel } from './WorkspaceAppearancePanel';
 
 interface SubscriptionAndAgencyViewProps {
   tenant: Tenant;
@@ -1094,6 +1095,9 @@ export const SubscriptionAndAgencyView: React.FC<SubscriptionAndAgencyViewProps>
           </button>
         </div>
       </div>
+
+      {/* Individual Workspace Appearance & Typography Customization */}
+      <WorkspaceAppearancePanel tenant={tenant} onSaved={onRefresh} />
 
       {/* Workspace Activity & Audit Log */}
       <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">

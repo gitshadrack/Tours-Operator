@@ -76,6 +76,7 @@ import {
   Voucher,
 } from './types';
 import { getTenantLogoPath } from './utils/pdfExport';
+import { applyTenantAppearance } from './utils/theme';
 
 const BookingsWorkspace = React.lazy(() =>
   import('./components/BookingsWorkspace').then((m) => ({ default: m.BookingsWorkspace }))
@@ -225,6 +226,17 @@ function AppShell() {
       }
     };
   }, []);
+
+  useEffect(() => {
+    applyTenantAppearance(activeTenant?.appearance || null);
+  }, [
+    activeTenant?.id,
+    activeTenant?.appearance?.palette,
+    activeTenant?.appearance?.fontFamily,
+    activeTenant?.appearance?.fontSize,
+    activeTenant?.appearance?.fontStyle,
+    activeTenant?.appearance?.iconStyle,
+  ]);
 
   const applyBootstrapData = useCallback((data: Awaited<ReturnType<typeof apiFetchBootstrap>>) => {
     setCurrentUser(data.user);

@@ -196,6 +196,20 @@ export interface AuditLogEntry {
   createdAt: string;
 }
 
+export type ThemePaletteId = 'emerald' | 'ocean' | 'slate' | 'terracotta' | 'amber' | 'plum';
+export type ThemeFontFamily = 'modern' | 'clean' | 'humanist' | 'classic' | 'editorial';
+export type ThemeFontSize = 'compact' | 'normal' | 'comfortable';
+export type ThemeFontStyle = 'regular' | 'crisp' | 'bold';
+export type ThemeIconStyle = 'thin' | 'standard' | 'bold' | 'tinted';
+
+export interface TenantAppearance {
+  palette: ThemePaletteId;
+  fontFamily: ThemeFontFamily;
+  fontSize: ThemeFontSize;
+  fontStyle: ThemeFontStyle;
+  iconStyle: ThemeIconStyle;
+}
+
 export interface Tenant {
   id: string;
   name: string;
@@ -221,6 +235,7 @@ export interface Tenant {
   enabledModules: PackageModules;
   documentNumbering?: DocumentNumberingPreferences;
   overdueReminderSettings?: OverdueReminderSettings;
+  appearance?: TenantAppearance;
   trialEndsAt: string;
   currentPeriodEnd: string;
   ownerUid: string;
