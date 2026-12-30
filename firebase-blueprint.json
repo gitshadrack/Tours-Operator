@@ -13,9 +13,21 @@
         "gracePeriodDays": { "type": "number", "minimum": 0, "maximum": 365 },
         "paymentInstructions": { "type": "string", "maxLength": 2000 },
         "enabledGateways": { "type": "object" },
+        "demoLoginEnabled": { "type": "boolean" },
+        "operationsGuideEnabled": { "type": "boolean" },
         "updatedAt": { "type": "timestamp" }
       },
       "required": ["appName", "defaultCurrency", "gracePeriodDays"]
+    },
+    "PublicFeatureFlags": {
+      "title": "PublicFeatureFlags",
+      "description": "Non-PII public feature toggles readable on the sign-in screen (doc ID: features).",
+      "type": "object",
+      "properties": {
+        "demoLoginEnabled": { "type": "boolean" },
+        "operationsGuideEnabled": { "type": "boolean" },
+        "updatedAt": { "type": "timestamp" }
+      }
     },
     "SubscriptionPackage": {
       "title": "SubscriptionPackage",
@@ -257,6 +269,10 @@
     "/platformSettings/{settingId}": {
       "schema": "PlatformSettings",
       "description": "Global platform configuration (doc ID: default)."
+    },
+    "/publicConfig/{docId}": {
+      "schema": "PublicFeatureFlags",
+      "description": "Non-PII feature toggle flags readable before sign-in (doc ID: features)."
     },
     "/platformPackages/{packageId}": {
       "schema": "SubscriptionPackage",

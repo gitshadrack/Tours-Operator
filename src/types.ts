@@ -91,6 +91,8 @@ export interface PlatformSettings {
     mpesa: boolean;
     card: boolean;
   };
+  demoLoginEnabled?: boolean;
+  operationsGuideEnabled?: boolean;
 }
 
 export interface BusinessUnit {

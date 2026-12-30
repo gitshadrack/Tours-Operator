@@ -1625,6 +1625,43 @@ export const SuperadminConsoleView: React.FC<SuperadminConsoleViewProps> = ({
                 </div>
               </div>
 
+              <div className="space-y-2 pt-2 border-t border-slate-100">
+                <label className="block text-xs font-medium text-slate-700">
+                  Demo Access &amp; Onboarding Guide
+                </label>
+                <div className="flex flex-wrap gap-6 text-xs">
+                  <label className="inline-flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={settingsForm.demoLoginEnabled !== false}
+                      onChange={(e) =>
+                        setSettingsForm({
+                          ...settingsForm,
+                          demoLoginEnabled: e.target.checked,
+                        })
+                      }
+                    />
+                    Show &ldquo;Try Demo Account&rdquo; button on sign-in screen
+                  </label>
+                  <label className="inline-flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={settingsForm.operationsGuideEnabled !== false}
+                      onChange={(e) =>
+                        setSettingsForm({
+                          ...settingsForm,
+                          operationsGuideEnabled: e.target.checked,
+                        })
+                      }
+                    />
+                    Show hanging &ldquo;10-Step Guide&rdquo; button inside workspaces
+                  </label>
+                </div>
+                <p className="text-[11px] text-slate-500">
+                  Turn off either toggle anytime and click Save Settings to hide it immediately for all users.
+                </p>
+              </div>
+
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">
                   Tenant Renewal Payment Instructions
@@ -2595,7 +2632,8 @@ export const SuperadminConsoleView: React.FC<SuperadminConsoleViewProps> = ({
               <div>
                 <h3 className="text-base font-bold text-slate-950 font-display">Delete Business Tenant?</h3>
                 <p className="text-xs text-slate-600 mt-1">
-                  Permanently deletes <span className="font-semibold">{deleteBizTarget.tenant.name}</span> and all of its isolated data.
+                  Permanently deletes <span className="font-semibold">{deleteBizTarget.tenant.name}</span> (
+                  <span className="font-mono-nums text-slate-900">{deleteBizTarget.tenant.id}</span>) and all of its isolated data.
                 </p>
               </div>
             </div>

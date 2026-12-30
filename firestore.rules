@@ -127,7 +127,9 @@ service cloud.firestore {
         && (!( 'logoUrl' in d) || isValidLogoUrl(d.logoUrl))
         && isOptStrMax(d, 'supportEmail', 160)
         && isOptStrMax(d, 'supportPhone', 80)
-        && isOptStrMax(d, 'paymentInstructions', 2000);
+        && isOptStrMax(d, 'paymentInstructions', 2000)
+        && isOptBool(d, 'demoLoginEnabled')
+        && isOptBool(d, 'operationsGuideEnabled');
     }
 
     function isValidPackage(d) {
@@ -382,6 +384,17 @@ service cloud.firestore {
     match /platformSettings/{settingId} {
       allow read: if isVerified();
       allow create, update: if isSuperAdmin() && isValidPlatformSettings(request.resource.data);
+      allow delete: if isSuperAdmin();
+    }
+
+    match /publicConfig/{docId} {
+      allow get: if docId == 'features';
+      allow list: if false;
+      allow create, update: if isSuperAdmin()
+        && docId == 'features'
+        && isOptBool(request.resource.data, 'demoLoginEnabled')
+        && isOptBool(request.resource.data, 'operationsGuideEnabled')
+        && request.resource.data.keys().hasOnly(['demoLoginEnabled', 'operationsGuideEnabled', 'updatedAt']);
       allow delete: if isSuperAdmin();
     }
 

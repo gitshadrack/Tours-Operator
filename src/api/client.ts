@@ -31,6 +31,21 @@ import {
 } from 'firebase/firestore';
 import { auth, db, handleFirestoreError, OperationType } from '../firebase';
 import {
+  demoCreateDoc,
+  demoCreateUser,
+  demoDeleteDoc,
+  demoDeleteUser,
+  demoFetchAuditLogs,
+  demoSendOverdueEmail,
+  demoUpdateDoc,
+  demoUpdateTenant,
+  demoUpdateUser,
+  enterDemoMode,
+  exitDemoMode,
+  getDemoBootstrap,
+  isDemoMode,
+} from './demoMode';
+import {
   computeEffectiveStatus,
   DEFAULT_PACKAGE_MODULES,
   DEFAULT_ROLE_PERMISSIONS,
@@ -68,6 +83,14 @@ import {
   type Voucher,
   type YearlyEarningsPoint,
 } from '../types';
+
+export { isDemoMode };
+
+export function apiEnterDemoMode(): AuthResponse {
+  const res = enterDemoMode();
+  inMemoryToken = res.token;
+  return res;
+}
 
 export const SUPERADMIN_EMAIL = 'sysnettechs@gmail.com';
 const OFFLINE_CACHE_KEY = 'tour_erp_offline_snapshot_v1';
@@ -347,6 +370,8 @@ function defaultPlatformSettings(): PlatformSettings {
       mpesa: true,
       card: true,
     },
+    demoLoginEnabled: true,
+    operationsGuideEnabled: true,
   };
 }
 
@@ -746,8 +771,23 @@ export async function apiFetchPublicPlatform(): Promise<{
     const { packages, settings } = await fetchPlatformPackagesAndSettings();
     return { platformSettings: settings, packages };
   }
+  const settings = defaultPlatformSettings();
+  try {
+    const flagSnap = await getDoc(doc(db, 'publicConfig', 'features'));
+    if (flagSnap.exists()) {
+      const data = flagSnap.data();
+      if (typeof data.demoLoginEnabled === 'boolean') {
+        settings.demoLoginEnabled = data.demoLoginEnabled;
+      }
+      if (typeof data.operationsGuideEnabled === 'boolean') {
+        settings.operationsGuideEnabled = data.operationsGuideEnabled;
+      }
+    }
+  } catch {
+    // Keep defaults if offline or rules not yet deployed
+  }
   return {
-    platformSettings: defaultPlatformSettings(),
+    platformSettings: settings,
     packages: defaultPackages(),
   };
 }
@@ -821,6 +861,13 @@ export async function apiSendVerificationEmail(): Promise<void> {
 }
 
 export async function apiSignOut(): Promise<void> {
+  if (isDemoMode()) {
+    exitDemoMode();
+    clearActiveTenantSelection();
+    clearOfflineSnapshot();
+    inMemoryToken = null;
+    return;
+  }
   clearActiveTenantSelection();
   clearOfflineSnapshot();
   inMemoryToken = null;
@@ -1265,6 +1312,16 @@ export async function apiStopImpersonation(): Promise<AuthResponse> {
 }
 
 export async function apiRestoreSession(): Promise<AuthResponse> {
+  if (isDemoMode()) {
+    const boot = getDemoBootstrap();
+    inMemoryToken = boot.user.id;
+    return {
+      token: boot.user.id,
+      user: boot.user,
+      tenant: boot.tenant,
+      impersonatedBy: null,
+    };
+  }
   const fbUser = await ensureAuthTokenReady();
   const impersonatedId = getImpersonatedTenantId();
   if (impersonatedId && isCurrentUserSuperadmin()) {
@@ -1344,6 +1401,9 @@ async function readSubcollection<T>(
 }
 
 export async function apiFetchBootstrap(): Promise<BootstrapResponse> {
+  if (isDemoMode()) {
+    return getDemoBootstrap();
+  }
   const fbUser = await ensureAuthTokenReady();
   const tenantId = requireActiveTenantId();
   const impersonatedId = getImpersonatedTenantId();
@@ -1539,6 +1599,7 @@ export async function apiFetchBootstrap(): Promise<BootstrapResponse> {
 
 // --- Tenant Settings Update ---
 export async function apiUpdateTenant(payload: Record<string, unknown>): Promise<{ tenant: Tenant }> {
+  if (isDemoMode()) return demoUpdateTenant(payload);
   requireSignedInVerified();
   const tenantId = requireActiveTenantId();
   const ref = doc(db, 'tenants', tenantId);
@@ -1656,6 +1717,7 @@ export async function apiListUsers(): Promise<{ users: ErpUser[] }> {
 }
 
 export async function apiCreateUser(payload: CreateUserPayload): Promise<{ user: ErpUser }> {
+  if (isDemoMode()) return demoCreateUser(payload);
   const fbUser = requireSignedInVerified();
   const tenantId = requireActiveTenantId();
   const email = (payload.email || '').trim().toLowerCase();
@@ -1727,6 +1789,7 @@ export async function apiCreateUser(payload: CreateUserPayload): Promise<{ user:
 }
 
 export async function apiUpdateUser(userId: string, payload: UpdateUserPayload): Promise<{ user: ErpUser }> {
+  if (isDemoMode()) return demoUpdateUser(userId, payload);
   requireSignedInVerified();
   const tenantId = requireActiveTenantId();
   const isInvite = userId.startsWith('invite:');
@@ -1778,6 +1841,7 @@ export async function apiUpdateUser(userId: string, payload: UpdateUserPayload):
 }
 
 export async function apiDeleteUser(userId: string): Promise<{ deleted: boolean; id: string }> {
+  if (isDemoMode()) return demoDeleteUser(userId);
   requireSignedInVerified();
   const tenantId = requireActiveTenantId();
   const isInvite = userId.startsWith('invite:');
@@ -1922,6 +1986,7 @@ async function findLinkedRecordDependencies(
 
 // --- Generic Tenant CRUD ---
 export async function apiCreateDoc<T>(collectionName: string, payload: Record<string, unknown>): Promise<{ item: T }> {
+  if (isDemoMode()) return demoCreateDoc<T>(collectionName, payload);
   const fbUser = requireSignedInVerified();
   const tenantId = requireActiveTenantId();
   const docId =
@@ -1994,6 +2059,7 @@ export async function apiUpdateDoc<T>(
   docId: string,
   payload: Record<string, unknown>
 ): Promise<{ item: T }> {
+  if (isDemoMode()) return demoUpdateDoc<T>(collectionName, docId, payload);
   requireSignedInVerified();
   const tenantId = requireActiveTenantId();
   const ref = doc(db, 'tenants', tenantId, collectionName, docId);
@@ -2071,6 +2137,7 @@ export async function apiUpdateDoc<T>(
 }
 
 export async function apiDeleteDoc(collectionName: string, docId: string): Promise<{ deleted: boolean; id: string }> {
+  if (isDemoMode()) return demoDeleteDoc(collectionName, docId);
   requireSignedInVerified();
   const tenantId = requireActiveTenantId();
   const ref = doc(db, 'tenants', tenantId, collectionName, docId);
@@ -2219,6 +2286,7 @@ export async function apiFetchAuditLogs(params?: {
   action?: string;
   search?: string;
 }): Promise<{ logs: AuditLogEntry[] }> {
+  if (isDemoMode()) return demoFetchAuditLogs(params);
   requireSignedInVerified();
   const tenantId = requireActiveTenantId();
   let logs: AuditLogEntry[] = [];
@@ -2253,6 +2321,7 @@ export async function apiSendOverdueEmail(payload: Record<string, unknown>): Pro
   bodyPreview: string;
   smtpConfigured: boolean;
 }> {
+  if (isDemoMode()) return demoSendOverdueEmail(payload);
   const fbUser = requireSignedInVerified();
   const tenantId = requireActiveTenantId();
   const invoiceNo = String(payload.invoiceNo || '');
@@ -2843,7 +2912,22 @@ export async function apiSuperadminDeleteTenant(tenantId: string): Promise<{ del
   for (const s of subs) {
     await deleteSubcollectionDocs(tenantId, s);
   }
+  const txSnap = await getDocs(
+    query(collection(db, 'subscriptionTransactions'), where('tenantId', '==', tenantId))
+  ).catch(() => null);
+  if (txSnap && !txSnap.empty) {
+    for (let i = 0; i < txSnap.docs.length; i += 400) {
+      const batch = writeBatch(db);
+      for (const d of txSnap.docs.slice(i, i + 400)) {
+        batch.delete(d.ref);
+      }
+      await batch.commit();
+    }
+  }
   await deleteDoc(doc(db, 'tenants', tenantId));
+  if (getActiveTenantId() === tenantId) {
+    clearActiveTenantSelection();
+  }
   return { deleted: true, tenantId };
 }
 
@@ -3018,8 +3102,21 @@ export async function apiSuperadminUpdateSettings(
 ): Promise<{ platformSettings: PlatformSettings }> {
   requireSignedInVerified();
   if (!isCurrentUserSuperadmin()) throw new Error('Superadmin access required.');
+  const merged = { ...defaultPlatformSettings(), ...payload };
   const ref = doc(db, 'platformSettings', 'default');
-  await setDoc(ref, stripUndefined({ ...defaultPlatformSettings(), ...payload, updatedAt: serverTimestamp() }), { merge: true });
+  const publicFlagsRef = doc(db, 'publicConfig', 'features');
+  const batch = writeBatch(db);
+  batch.set(ref, stripUndefined({ ...merged, updatedAt: serverTimestamp() }), { merge: true });
+  batch.set(
+    publicFlagsRef,
+    {
+      demoLoginEnabled: merged.demoLoginEnabled !== false,
+      operationsGuideEnabled: merged.operationsGuideEnabled !== false,
+      updatedAt: serverTimestamp(),
+    },
+    { merge: true }
+  );
+  await batch.commit();
   const snap = await getDoc(ref);
   return { platformSettings: normalizeDoc<PlatformSettings>('default', snap.data()!) };
 }

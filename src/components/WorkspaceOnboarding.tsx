@@ -16,6 +16,7 @@ import {
 import {
   apiAcceptInvite,
   apiDiscoverWorkspaces,
+  apiEnterDemoMode,
   apiEnterTenantWorkspace,
   apiFetchPublicPlatform,
   apiInitializeAlohaWorkspace,
@@ -1058,6 +1059,23 @@ export const WorkspaceOnboarding: React.FC<WorkspaceOnboardingProps> = ({
                   : 'Sign In with Email'}
               </button>
             </form>
+          )}
+
+          {mode === 'login' && Boolean(platformInfo && platformInfo.demoLoginEnabled !== false) && (
+            <div className="space-y-2 pt-1">
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => onAuthSuccess(apiEnterDemoMode())}
+                className="w-full py-2.5 px-4 text-sm font-semibold border border-emerald-700 bg-emerald-50 text-emerald-900 rounded-md hover:bg-emerald-100 disabled:opacity-50 transition-colors flex items-center justify-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700"
+              >
+                <Sparkles className="w-4 h-4 shrink-0" aria-hidden="true" />
+                Try Demo Account
+              </button>
+              <p className="text-[11px] text-center text-slate-500">
+                Opens a sample safari workspace instantly — no sign-up needed and no live data affected.
+              </p>
+            </div>
           )}
 
           <div className="pt-4 border-t border-slate-100 flex items-center justify-between gap-3 text-xs">

@@ -33,6 +33,7 @@ import {
   apiSuperadminUpdateTenantStatus,
   AuthResponse,
   clearOfflineSnapshot,
+  isDemoMode,
   LiveFxRatesResponse,
   loadOfflineSnapshot,
   setAuthToken,
@@ -45,6 +46,7 @@ import { AppLaunchLoader } from './components/AppLaunchLoader';
 import { DashboardView } from './components/DashboardView';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { OfflineIndicator } from './components/OfflineIndicator';
+import { OperationsGuideWidget } from './components/OperationsGuideWidget';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { REPORT_MENU_ITEMS, ReportId } from './components/reports/reportTypes';
 import { WorkspaceOnboarding } from './components/WorkspaceOnboarding';
@@ -444,6 +446,20 @@ function AppShell() {
         return;
       }
       initialResolved = true;
+      if (isDemoMode()) {
+        apiRestoreSession()
+          .then(async (authRes) => {
+            if (!cancelled) {
+              await handleAuthSuccess(authRes, { showLoginLoader: false });
+            }
+          })
+          .finally(() => {
+            if (!cancelled) {
+              setRestoringSession(false);
+            }
+          });
+        return;
+      }
       if (!fbUser) {
         setRestoringSession(false);
         return;
@@ -1087,6 +1103,22 @@ function AppShell() {
           if (mobileMenuOpen) setMobileMenuOpen(false);
         }}
       >
+        {isDemoMode() && (
+          <div className="no-print bg-emerald-950 text-emerald-50 px-6 py-2 flex flex-wrap items-center justify-between gap-3 text-xs border-b border-emerald-900 shrink-0">
+            <div>
+              <span className="font-semibold text-white">Demo Mode</span>
+              <span className="mx-2 text-emerald-400">·</span>
+              Exploring sample safari data — changes stay in your browser session and never affect live records.
+            </div>
+            <button
+              type="button"
+              onClick={handleSignOut}
+              className="px-3 py-1 bg-white text-emerald-950 hover:bg-emerald-50 rounded font-semibold whitespace-nowrap"
+            >
+              Exit Demo
+            </button>
+          </div>
+        )}
         {impersonatedBy && isVerifiedSuperadmin && (
           <div className="no-print bg-slate-950 text-white px-6 py-2 flex flex-wrap items-center justify-between gap-3 text-xs border-b border-slate-800 shrink-0">
             <div>
@@ -1584,6 +1616,20 @@ function AppShell() {
           </Suspense>
         </main>
       </div>
+      {platformSettings?.operationsGuideEnabled !== false && (
+        <OperationsGuideWidget
+          userId={currentUser.id}
+          activeSection={activeSection}
+          canAccess={(section) =>
+            canAccessSection(activeRole, section, activePermissions) && isSectionAllowedByModule(section)
+          }
+          onNavigate={(section) => {
+            setActiveSection(section);
+            if (section === 'reports') setReportsMenuOpen(true);
+            if (section === 'users') setUsersMenuOpen(true);
+          }}
+        />
+      )}
       {activeLoaderOverlay}
     </div>
   );
